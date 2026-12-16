@@ -1,7 +1,7 @@
 """NwT – Photovoltaik: interaktives didaktisches Modell. Python 3, numpy, matplotlib."""
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button, CheckButtons, RadioButtons
+from matplotlib.widgets import Slider, Button, CheckButtons
 from matplotlib.patches import Rectangle, Polygon
 from matplotlib.ticker import FuncFormatter
 import csv
@@ -51,8 +51,8 @@ def main():
     fig.text(.055,.900,'Modul anklicken und unten die Bestrahlungsstärke einstellen.',fontsize=10)
     fig.text(.055,.465,'2  Einstellungen',fontsize=12,weight='bold')
     fig.text(.55,.925,'3  Kennlinien',fontsize=12,weight='bold')
-    state={'g':np.ones((4,8,3)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1}
-    state['g'][0,3,:]=.5
+    state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1}
+    state['g'][0,3,:]=1
     def slider(y,label,lo,hi,val,step): return Slider(fig.add_axes([.20,y,.23,.025]),label,lo,hi,valinit=val,valstep=step)
     counters=[]; count_text={}
     for y,key,label in [(.405,'nm','Module je String'),(.365,'ns','Parallele Strings')]:
@@ -61,13 +61,11 @@ def main():
         count_text[key]=fig.text(.315,y+.015,str(state[key]),ha='center',va='center',weight='bold',fontsize=13)
         plus=Button(fig.add_axes([.35,y,.032,.029],frameon=False),'+')
         counters.append((key,minus,plus))
-    sg=slider(.325,'Licht (%)',0,100,50,5)
-    su=Slider(fig.add_axes([.65,.045,.28,.025]),'Arbeitspunkt (%)',0,100,valinit=65,valstep=.5)
-    radio=RadioButtons(fig.add_axes([.055,.19,.16,.105]),['1 Diode / Modul','3 Dioden / Modul'],active=0)
-    checks=CheckButtons(fig.add_axes([.23,.19,.24,.105]),['Bypassdioden','Vergleich ohne Bypass'],[True,True])
-    for widget in (radio,checks):
-        widget.ax.set_axis_off()
-    names=['Einzelmodul','Reihe','Parallel','Schatten','Teilbereich']; buttons=[]
+    sg=slider(.325,'Licht (%)',0,100,100,5)
+    su=Slider(fig.add_axes([.65,.045,.28,.025]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
+    checks=CheckButtons(fig.add_axes([.055,.18,.39,.135]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (ausgewählter String)'],[True,False,True,True])
+    checks.ax.set_axis_off()
+    names=['Einzelmodul','Reihe','Parallel']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.105,.076,.035],frameon=False),name))
     fig.text(.055,.153,'Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.045,.13,.035],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.045,.12,.035],frameon=False),'CSV exportieren')
@@ -76,18 +74,18 @@ def main():
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
     info=fig.text(.055,.433,'',fontsize=9); status=fig.text(.055,.012,'',fontsize=9)
-    def config(): return state['ns'],state['nm'],1 if radio.value_selected.startswith('1') else 3
+    def config(): return state['ns'],state['nm'],1
     def sync():
         s,m,t=state['selected']; ns,nm,k=config(); state['selected']=(min(s,ns-1),min(m,nm-1),min(t,k-1)); s,m,t=state['selected']; state['busy']=True; sg.set_val(100*state['g'][s,m,t]); state['busy']=False
     def draw(_=None):
         if state['busy']: return
-        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); bp,compare=checks.get_status(); sd=False
-        u=np.linspace(0,nm*VOC*1.035,2400); c=calculate(g,k,bp,sd,u); total=c.sum(axis=0); p=u*total
+        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); bp,compare,show_strings,show_modules=checks.get_status(); sd=False
+        u_full=np.linspace(0,nm*VOC*1.035,2400); c_full=calculate(g,k,bp,sd,u_full); u=u_full.copy(); c=c_full.copy(); total=c.sum(axis=0); p=u*total
         # show generating quadrant; signed branch currents retained in sum
         valid=total>=-1e-8
         if not np.any(valid): valid[0]=True
         u=u[valid]; c=c[:,valid]; total=np.maximum(total[valid],0); p=u*total
-        j=int(np.argmax(p)); up=min(u[-1],su.val/100*nm*VOC); ip=np.interp(up,u,total); pp=up*ip
+        j=int(np.argmax(p)); up=min(u[-1],su.val); ip=np.interp(up,u,total); pp=up*ip
         for key,txt in count_text.items(): txt.set_text(str(state[key]))
         axc.clear()
         axc.set_title('Lichtpfeile: PV-Modul | Grün: Bypass leitet | Orange: Auswahl',fontsize=9)
@@ -126,16 +124,45 @@ def main():
         axc.plot([-.35,-.35],[-.23,0],color=wire); axc.plot([nm+.05,nm+.05],[-.23,0],color=wire)
         axc.plot([-.35,nm+.05],[-.23,-.23],'o',mfc='white',mec=wire,ms=5)
         axc.text(-.35,-.35,'−',ha='center',weight='bold'); axc.text(nm+.05,-.35,'+',ha='center',weight='bold')
-        info.set_text(f'Auswahl: String {s+1}, Modul {m+1}, Teilbereich {t+1}  |  G = {state["g"][s,m,t]*1000:.0f} W/m²')
+        info.set_text(f'Auswahl: String {s+1}, Modul {m+1}  |  G = {state["g"][s,m,t]*1000:.0f} W/m²')
         for ax,y,label in [(axi,total,'$I$ in A'),(axp,p,'$P$ in W')]:
-            ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Aktuelle Verschaltung'); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':'); ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
-        if compare and bp:
-            cc=calculate(g,k,False,sd,u).sum(axis=0); mask=cc>=0
-            axi.plot(u[mask],cc[mask],'--',color='#c16b25',label='Ohne Bypass'); axp.plot(u[mask],u[mask]*cc[mask],'--',color='#c16b25',label='Ohne Bypass')
+            ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Gesamtkennlinie',zorder=2); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':'); ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
+        # Equal illumination / identical strings have coincident curves; combine their labels.
+        def grouped(keys):
+            groups={}
+            for idx,key in enumerate(keys): groups.setdefault(key,[]).append(idx)
+            return groups
+        def component_curve(x,y,label,color,style):
+            # Include the exact zero crossing, rather than a false horizontal tail.
+            idx=np.flatnonzero(y>=0)
+            if not len(idx): return
+            last=idx[-1]; xx=x[:last+1]; yy=y[:last+1]
+            if last+1<len(x) and y[last+1]<0:
+                root=x[last]+(x[last+1]-x[last])*y[last]/(y[last]-y[last+1])
+                xx=np.r_[xx,root]; yy=np.r_[yy,0.]
+            axi.plot(xx,yy,ls=style,lw=1.6,color=color,label=label,zorder=3)
+            axp.plot(xx,xx*yy,ls=style,lw=1.6,color=color,label=label,zorder=3)
+        if show_strings and ns>1:
+            for n,ids in enumerate(grouped([tuple(sorted(row[:,0])) for row in g]).values()):
+                label='String '+', '.join(str(i+1) for i in ids)
+                if len(ids)>1: label+=' (identisch)'
+                component_curve(u_full,c_full[ids[0]],label,['#8b4ca5','#16877e','#b16c17','#ad4963'][n],'--')
+        if show_modules and nm>1:
+            um=np.linspace(0,VOC*1.035,1200)
+            for n,(light,ids) in enumerate(grouped([float(q) for q in g[s,:,0]]).items()):
+                label='S'+str(s+1)+' · M'+', M'.join(str(i+1) for i in ids)+f' ({light*100:.0f} %)'
+                im=calculate(np.array([[[light]]]),1,bp,False,um)[0]
+                component_curve(um,im,label,plt.cm.Dark2(n%8),':')
+        if compare:
+            cc=calculate(g,k,not bp,sd,u_full).sum(axis=0)
+            component_curve(u_full,cc,'Ohne Bypass' if bp else 'Mit Bypass','#c16b25','-.')
+        # Keep the generating-quadrant view, including the individual curve end points.
+        for ax in (axi,axp):
+            ax.relim(); ax.autoscale_view(scalex=False,scaley=True); ax.set_ylim(bottom=0)
         for h in peaks(p):
             if h!=j: axp.plot(u[h],p[h],'o',mfc='white',mec='#1269a0'); axp.annotate('lokales Maximum',(u[h],p[h]),xytext=(0,-16),textcoords='offset points',ha='center',fontsize=8)
         axp.plot(u[j],p[j],'o',color='#25936a',label='Globaler MPP'); axi.plot(up,ip,'ko',ms=5,label='Arbeitspunkt'); axp.plot(up,pp,'ko',ms=5,label='Arbeitspunkt')
-        axi.legend(loc='upper right',fontsize=8); axp.legend(loc='upper right',fontsize=8)
+        axi.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1); axp.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1)
         fmt=lambda x:f'{x:.1f}'.replace('.',',')
         axi.set_title(f'Strom-Spannungs-Kennlinie (I-U) | {fmt(up)} V, {fmt(ip)} A',fontsize=10)
         axp.set_title(f'Leistungskennlinie (P-U) | MPP: {fmt(p[j])} W bei {fmt(u[j])} V',fontsize=10)
@@ -150,13 +177,13 @@ def main():
         if 0<=a<ns and 0<=b<nm and 0<=d<k and abs(y-a)<.24: state['selected']=(a,b,d); sync(); draw()
     def changed(_):
         if not state["busy"]: sync(); draw()
+    def resize_voltage():
+        state['busy']=True; su.valmax=state['nm']*VOC; su.ax.set_xlim(0,su.valmax); su.set_val(min(su.val,su.valmax)); state['busy']=False
     def count(key,delta):
-        state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); sync(); draw()
+        state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); resize_voltage(); sync(); draw()
     def preset(idx):
-        state['busy']=True; state['g'][:]=1; nm,ns,k=[(1,1,1),(4,1,1),(1,3,1),(4,1,1),(4,1,3)][idx]; state['nm']=nm; state['ns']=ns; radio.set_active(0 if k==1 else 1); state['selected']=(0,nm-1,0)
-        if idx==3: state['g'][0,nm-1,:]=.5
-        if idx==4: state['g'][0,nm-1,0]=.2
-        state['busy']=False; sync(); draw()
+        state['busy']=True; state['g'][:]=1; nm,ns=[(1,1),(4,1),(1,3)][idx]; state['nm']=nm; state['ns']=ns; state['selected']=(0,nm-1,0)
+        state['busy']=False; resize_voltage(); sync(); draw()
     def clear(_): state['g'][:]=1; sync(); draw()
     def save(_):
         u,i,p,c=state['data']; path=Path.cwd()/'pv_messwerte.csv'
@@ -165,7 +192,7 @@ def main():
         status.set_text(f'Gespeichert: {path}'); fig.canvas.draw_idle()
     for key,minus,plus in counters:
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
-    radio.on_clicked(changed); sg.on_changed(shade); su.on_changed(draw); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
+    sg.on_changed(shade); su.on_changed(draw); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
     for j,b in enumerate(buttons): b.on_clicked(lambda _,j=j:preset(j))
     reset.on_clicked(clear); export.on_clicked(save); draw(); plt.show()
 if __name__=='__main__': main()
