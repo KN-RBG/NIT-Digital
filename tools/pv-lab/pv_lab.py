@@ -122,6 +122,35 @@ def peaks(p):
 def main():
     plt.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False})
     fig=plt.figure(figsize=(15,9),facecolor='#f5f8fb'); fig.canvas.manager.set_window_title('NwT – Photovoltaik')
+    # Fit the native window to the available desktop where the backend permits it.
+    manager=fig.canvas.manager
+    window=getattr(manager,'window',None)
+    try:
+        if window is not None and hasattr(window,'showMaximized'):
+            screen=window.screen()
+            if screen is not None:
+                area=screen.availableGeometry()
+                manager.resize(max(480,area.width()-24),max(320,area.height()-80))
+            window.showMaximized()
+        elif window is not None and hasattr(window,'winfo_screenwidth'):
+            width=window.winfo_screenwidth(); height=window.winfo_screenheight()
+            manager.resize(int(width*.94),int(height*.83))
+            try: window.state('zoomed')
+            except Exception: pass
+    except Exception:
+        pass
+    # Matplotlib axes use relative figure positions; scale text with the
+    # available canvas as well, so reducing the window does not cause overlaps.
+    def fit_fonts(event=None):
+        from matplotlib.text import Text
+        w,h=fig.canvas.get_width_height()
+        scale=max(.55,min(1.35,w/(15*fig.dpi),h/(9*fig.dpi)))
+        for text in fig.findobj(match=Text):
+            if not hasattr(text,'_pv_base_fontsize'):
+                text._pv_base_fontsize=text.get_fontsize()
+            text.set_fontsize(text._pv_base_fontsize*scale)
+        fig.canvas.draw_idle()
+    fig.canvas.mpl_connect('resize_event',fit_fonts)
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17,y=.975)
     axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.205,.42,.245]);
     axlegend=fig.add_axes([.055,.475,.40,.085]); axlegend.axis('off')
@@ -272,7 +301,18 @@ def main():
             component_curve(u_full,cc,'Alle ohne Bypass','#c16b25','-.')
         # Keep the generating-quadrant view, including the individual curve end points.
         for ax in (axi,axp):
-            ax.relim(); ax.autoscale_view(scalex=False,scaley=True); ax.set_ylim(bottom=0)
+            # set_ylim disables automatic autoscaling: derive limits explicitly
+            # from every visible curve in data coordinates.
+            xmax=nm*VOC*1.035
+            ymax=0.
+            for line in ax.lines:
+                if not line.get_visible() or line.get_transform()!=ax.transData:
+                    continue
+                xx=np.asarray(line.get_xdata(),dtype=float)
+                yy=np.asarray(line.get_ydata(),dtype=float)
+                valid=np.isfinite(xx)&np.isfinite(yy)&(xx>=0)&(xx<=xmax)
+                if np.any(valid): ymax=max(ymax,float(np.max(yy[valid])))
+            ax.set_ylim(0,1.10*ymax if ymax>0 else 1.)
         for h in peaks(p):
             if h!=j: axp.plot(u[h],p[h],'o',mfc='white',mec='#1269a0'); axp.annotate('lokales Maximum',(u[h],p[h]),xytext=(0,-16),textcoords='offset points',ha='center',fontsize=8)
         axp.plot(u[j],p[j],'o',color='#25936a',label='Globaler MPP')
@@ -289,7 +329,7 @@ def main():
         axi.set_title('Strom-Spannungs-Kennlinie (I-U)',fontsize=10)
         axp.set_title(f'Leistungskennlinie (P-U) | MPP: {fmt(p[j])} W bei {fmt(u[j])} V',fontsize=10)
         su.valtext.set_text(f'{fmt(up)} V')
-        state['data']=(u,total,p,c); fig.canvas.draw_idle()
+        state['data']=(u,total,p,c); fit_fonts()
     def shade(v):
         if state['busy']: return
         s,m,t=state['selected']; k=config()[2]; state['g'][s,m,:] = v/100 if k==1 else state['g'][s,m,:]; state['g'][s,m,t]=v/100; draw()
@@ -449,5 +489,5 @@ def main():
     mpp_button.on_clicked(set_mpp); group_clear.on_clicked(clear_group); op_checks.on_clicked(draw)
     sg.on_changed(shade); su.on_changed(manual_voltage); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
     for j,b in enumerate(buttons): b.on_clicked(lambda _,j=j:preset(j))
-    reset.on_clicked(clear); export.on_clicked(save); resize_voltage(); draw(); plt.show()
+    reset.on_clicked(clear); export.on_clicked(save); resize_voltage(); draw(); fit_fonts(); plt.show()
 if __name__=='__main__': main()
