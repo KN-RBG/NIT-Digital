@@ -5,6 +5,7 @@ from matplotlib.widgets import Slider, Button, CheckButtons, RadioButtons
 from matplotlib.patches import Rectangle, Polygon
 from matplotlib.ticker import FuncFormatter
 import csv
+import re
 from pathlib import Path
 
 VOC, ISC, A, RS, RP, VD = 40., 10., 1.65, .25, 400., .5
@@ -36,7 +37,19 @@ def set_parameters(v,i):
     IPH=ISC+I0*np.expm1(ISC*RS/A)+ISC*RS/RP
 set_module_type(1)
 
-def read_curve(path):
+def csv_units(path):
+    raw=Path(path).read_text(encoding='utf-8-sig')
+    rows=[line.strip() for line in raw.splitlines() if line.strip() and not line.lstrip().startswith('#')]
+    if not rows: raise ValueError('Die Datei ist leer.')
+    sep=';' if ';' in rows[0] else '\t' if '\t' in rows[0] else ','
+    header=next(csv.reader([rows[0]],delimiter=sep))
+    def unit(text,base):
+        match=re.search(r'(?<![a-zA-Z])m?'+base+r'(?![a-zA-Z])',text,re.I)
+        if not match: return None
+        return ('m' if match.group().lower().startswith('m') else '')+base
+    return (unit(header[0],'V'),unit(header[1],'A')) if len(header)>=2 else (None,None)
+
+def read_curve(path,voltage_unit=None,current_unit=None):
     """Read U in V and I in A, with optional header, comma/semicolon/tab delimiter."""
     raw=Path(path).read_text(encoding='utf-8-sig')
     rows=[line.strip() for line in raw.splitlines() if line.strip() and not line.lstrip().startswith('#')]
@@ -51,7 +64,13 @@ def read_curve(path):
             raise ValueError(f'Zeile {n}: Ungültiger Messwert.')
         points.append((v,i))
     if len(points)<3: raise ValueError('Mindestens drei Messpunkte erforderlich.')
-    a=np.asarray(sorted(points),dtype=float); u,i=a.T
+    a=np.asarray(sorted(points),dtype=float); u,i=a.T.copy()
+    detected_u,detected_i=csv_units(path)
+    voltage_unit=voltage_unit or detected_u or 'V'; current_unit=current_unit or detected_i or 'A'
+    if voltage_unit not in ('V','mV') or current_unit not in ('A','mA'): raise ValueError('Unbekannte Einheit.')
+    if voltage_unit=='mV': u*=.001
+    if current_unit=='mA': i*=.001
+    a=np.column_stack((u,i))
     if not np.all(np.isfinite(a)) or np.any(u<0) or np.any(i<0): raise ValueError('Nur endliche, nichtnegative Messwerte zulässig.')
     if np.any(np.diff(u)<=0): raise ValueError('Spannungswerte müssen eindeutig sein.')
     if abs(u[0])>1e-8 or abs(i[-1])>1e-8 or i[0]<=0 or u[-1]<=0: raise ValueError('Kurzschluss (U=0) und Leerlauf (I=0) müssen enthalten sein.')
@@ -59,9 +78,9 @@ def read_curve(path):
     if np.any(i[:-1]<=0): raise ValueError('I=0 darf erst am Leerlaufpunkt auftreten.')
     return u,i
 
-def load_measured(path):
+def load_measured(path,voltage_unit=None,current_unit=None):
     global MEASURED
-    u,i=read_curve(path)
+    u,i=read_curve(path,voltage_unit,current_unit)
     set_parameters(u[-1],i[0])
     MEASURED=(u,i)
 
@@ -384,7 +403,7 @@ def main():
         status.set_text(f'Gespeichert: {path}'); fig.canvas.draw_idle()
     for key,minus,plus in counters:
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
-    state['type_idx']=1; state['custom_values']=None; state['csv_path']=None
+    state['type_idx']=1; state['custom_values']=None; state['csv_path']=None; state['csv_units']=None
     def select_radio(idx):
         old=type_radio.eventson; type_radio.eventson=False
         try: type_radio.set_active(idx)
@@ -396,7 +415,7 @@ def main():
         elif label=='CSV-Kennlinie':
             if state['csv_path'] is None: import_csv(None)
             else:
-                try: apply_csv(state['csv_path'])
+                try: apply_csv(state['csv_path'],state['csv_units'])
                 except (ValueError,OSError): import_csv(None)
         else:
             idx=[item[0] for item in MODULE_TYPES].index(label.split(' · ')[0])
@@ -479,21 +498,42 @@ def main():
         status.set_text('Eigene Werte: Kennlinienform aus dem Referenzmodell skaliert.')
         resize_voltage(); draw()
     def import_csv(_):
-        from tkinter import filedialog, messagebox
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, simpledialog, ttk
         root=dialog_root()
         try:
             filename=filedialog.askopenfilename(parent=root,title='Modulkennlinie: U (V), I (A)',filetypes=[('CSV','*.csv'),('Text','*.txt'),('Alle Dateien','*.*')])
             if not filename:
                 select_radio(state['type_idx']); return
-            try: apply_csv(filename)
+            try:
+                detected=csv_units(filename)
+                class UnitsDialog(simpledialog.Dialog):
+                    def body(self,master):
+                        ttk.Label(master,text='Einheiten der CSV-Spalten bestätigen:').grid(row=0,column=0,columnspan=2,padx=10,pady=8)
+                        self.v=tk.StringVar(master,value=detected[0] or 'V')
+                        self.i=tk.StringVar(master,value=detected[1] or 'A')
+                        for row,label,var,values,found in [(1,'Spannung',self.v,('V','mV'),detected[0]),(2,'Stromstärke',self.i,('A','mA'),detected[1])]:
+                            ttk.Label(master,text=label+(' (erkannt)' if found else ' (bitte prüfen)')).grid(row=row,column=0,sticky='w',padx=8,pady=5)
+                            ttk.Combobox(master,textvariable=var,values=values,state='readonly',width=7).grid(row=row,column=1,padx=8,pady=5)
+                    def apply(self): self.result=(self.v.get(),self.i.get())
+                    def buttonbox(self):
+                        box=ttk.Frame(self); box.pack()
+                        ttk.Button(box,text='OK',command=self.ok).pack(side='left',padx=5,pady=5)
+                        ttk.Button(box,text='Abbrechen',command=self.cancel).pack(side='left',padx=5,pady=5)
+                        self.bind('<Return>',self.ok); self.bind('<Escape>',self.cancel)
+                units=UnitsDialog(root,title='CSV-Einheiten').result
+                if units is None:
+                    select_radio(state['type_idx']); return
+                apply_csv(filename,units)
             except (ValueError,OSError) as exc:
                 messagebox.showerror('CSV konnte nicht geladen werden',str(exc),parent=root); select_radio(state['type_idx']); return
         finally: root.destroy()
-    def apply_csv(filename):
-        load_measured(filename)
-        state['csv_path']=filename; state['type_idx']=5; select_radio(5)
+    def apply_csv(filename,units=None):
+        units=units or tuple(x or default for x,default in zip(csv_units(filename),('V','A')))
+        load_measured(filename,*units)
+        state['csv_units']=units; state['csv_path']=filename; state['type_idx']=5; select_radio(5)
         active_type.set_text('Aktiv: CSV · '+Path(filename).stem[:28])
-        status.set_text('CSV: 100 % = Messbedingungen; Verschattung und Rückwärtsbereich modelliert.')
+        status.set_text(f'CSV: {units[0]} / {units[1]} → V / A; 100 % = Messbedingungen; Verschattung modelliert.')
         resize_voltage(); draw()
     type_radio.on_clicked(change_type)
     custom_button.on_clicked(custom_values); import_button.on_clicked(import_csv)
