@@ -152,8 +152,10 @@ def main():
         fig.canvas.draw_idle()
     fig.canvas.mpl_connect('resize_event',fit_fonts)
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17,y=.975)
-    axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.205,.42,.245]);
-    axlegend=fig.add_axes([.055,.475,.40,.085]); axlegend.axis('off')
+    axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.665,.42,.205]); axp=fig.add_axes([.55,.205,.42,.225]);
+    axlegend=fig.add_axes([.55,.47,.42,.145]); axlegend.axis('off')
+    axlegend.set_zorder(10)
+    diode_info=fig.text(.055,.54,'',fontsize=9,va='top',linespacing=1.5)
     fig.text(.055,.925,'1  Schaltung',fontsize=12,weight='bold')
     fig.text(.055,.900,'Modul: Licht einstellen | Strg + Klick: Vergleich | Diode: ein/aus',fontsize=10)
     fig.text(.055,.455,'2  Einstellungen',fontsize=12,weight='bold')
@@ -260,6 +262,22 @@ def main():
         axc.plot([-.35,nm+.05],[-.23,-.23],'o',mfc='white',mec=wire,ms=5)
         axc.text(-.35,-.35,'−',ha='center',weight='bold'); axc.text(nm+.05,-.35,'+',ha='center',weight='bold')
         info.set_text(f'Auswahl: S{s+1}, M{m+1} | G = {state["g"][s,m,t]*1000:.0f} W/m² | Bypass: '+('ja' if bp[s,m] else 'nein'))
+        # The bypass diode conducts when the unprotected module voltage
+        # at the actual string current falls below -VD.
+        ia_sel=float(np.interp(up if show_op else u[j],u,c[s]))
+        q_sel=float(g[s,m,0])
+        lo,hi=-ISC,ISC*1.15
+        for _ in range(35):
+            mid=(lo+hi)/2
+            if substring(np.array([mid]),q_sel,1,False)[0]>-VD: lo=mid
+            else: hi=mid
+        threshold=(lo+hi)/2
+        conducting=bool(bp[s,m] and substring(np.array([ia_sel]),q_sel,1,False)[0]<-VD)
+        fmt_a=lambda value:f'{value:.3g}'.replace('.',',')
+        diode_info.set_text(
+            f'Bypass am ausgewählten Modul S{s+1} / M{m+1}: '+('leitet' if conducting else 'sperrt' if bp[s,m] else 'nicht vorhanden')+
+            f'\nStringstrom: {fmt_a(ia_sel)} A  |  Einsatzgrenze: ca. {fmt_a(threshold)} A'+
+            '\nDie Diode leitet, wenn der Stringstrom die Einsatzgrenze überschreitet.')
         for ax,y,label in [(axi,total,'$I$ in A'),(axp,p,'$P$ in W')]:
             ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Gesamtkennlinie',zorder=2); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':') if show_op else None; ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
         # Equal illumination / identical strings have coincident curves; combine their labels.
@@ -321,10 +339,12 @@ def main():
         # One shared legend, completely outside both graph areas.
         axlegend.clear(); axlegend.axis('off')
         handles,labels=axp.get_legend_handles_labels()
-        axlegend.legend(handles,labels,loc='center left',ncol=2 if len(labels)<=8 else 3,
-                        fontsize=7 if len(labels)<=8 else 6,frameon=False,
-                        handlelength=2.2,columnspacing=.8,labelspacing=.35,
-                        borderaxespad=0.)
+        axlegend.text(0,1,'Legende für beide Diagramme',transform=axlegend.transAxes,va='top',fontsize=9,weight='bold')
+        # Reserve a separate area between the graphs, never overlay a curve.
+        axlegend.legend(handles,labels,loc='upper left',bbox_to_anchor=(0,.84),
+                        ncol=2,fontsize=7 if len(labels)<=10 else 6,
+                        frameon=False,handlelength=2.2,columnspacing=.8,
+                        labelspacing=.3,borderaxespad=0.)
         fmt=lambda x:f'{x:.1f}'.replace('.',',')
         axi.set_title('Strom-Spannungs-Kennlinie (I-U)',fontsize=10)
         axp.set_title(f'Leistungskennlinie (P-U) | MPP: {fmt(p[j])} W bei {fmt(u[j])} V',fontsize=10)
