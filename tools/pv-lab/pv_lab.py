@@ -103,12 +103,13 @@ def calculate(gs,k,bypass,diode,u):
     i=np.unique(np.r_[np.linspace(-ISC,ISC*1.15,N), np.linspace(0,ISC*1.05,N),np.asarray(gs).ravel()*ISC])
     if MEASURED is not None:
         i=np.unique(np.r_[i,*[MEASURED[1]-(1.-g)*ISC for g in np.unique(gs)]])
+    mask=np.broadcast_to(np.asarray(bypass,dtype=bool),gs.shape[:2])
     cache={}
-    for string in gs:
+    for a,string in enumerate(gs):
         v=np.zeros_like(i)
-        for module in string:
+        for b,module in enumerate(string):
             for g in module:
-                key=(float(g),k,bypass)
+                key=(float(g),k,bool(mask[a,b]))
                 if key not in cache: cache[key]=substring(i,*key)
                 v+=cache[key]
         if diode: v-=VD
@@ -125,10 +126,10 @@ def main():
     axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.205,.42,.245]);
     axlegend=fig.add_axes([.055,.475,.40,.085]); axlegend.axis('off')
     fig.text(.055,.925,'1  Schaltung',fontsize=12,weight='bold')
-    fig.text(.055,.900,'Klick: Modul bearbeiten | Strg + Klick: Vergleichsgruppe wählen',fontsize=10)
+    fig.text(.055,.900,'Modul: Licht einstellen | Strg + Klick: Vergleich | Diode: ein/aus',fontsize=10)
     fig.text(.055,.455,'2  Einstellungen',fontsize=12,weight='bold')
     fig.text(.55,.925,'3  Kennlinien',fontsize=12,weight='bold')
-    state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1,'group':set(),'auto_mpp':True}
+    state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1,'group':set(),'auto_mpp':True,'bypass':np.ones((4,8),dtype=bool)}
     state['g'][0,3,:]=1
     def slider(y,label,lo,hi,val,step): return Slider(fig.add_axes([.20,y,.23,.025]),label,lo,hi,valinit=val,valstep=step)
     counters=[]; count_text={}
@@ -152,14 +153,16 @@ def main():
     op_info=fig.text(.55,.135,'',fontsize=8)
     group_info=fig.text(.055,.079,'',fontsize=8,color='#88468d')
     group_clear=Button(fig.add_axes([.30,.096,.15,.03]),'Vergleich zurücksetzen')
-    checks=CheckButtons(fig.add_axes([.255,.185,.23,.095]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (gewählter String)'],[True,False,True,True])
+    checks=CheckButtons(fig.add_axes([.255,.185,.23,.095]),['Vergleich: alle ohne Bypass','Stringkennlinien','Modulkennlinien (gewählter String)'],[False,True,True])
     checks.ax.set_axis_off()
     for label in checks.labels: label.set_fontsize(8)
+    all_bp=Button(fig.add_axes([.255,.158,.10,.023]),'Alle Dioden')
+    no_bp=Button(fig.add_axes([.36,.158,.105,.023]),'Keine Dioden')
     names=['Einzelmodul','Reihe','Parallel']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.096,.076,.03],frameon=False),name))
     fig.text(.055,.137,'Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.038,.13,.03],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.038,.12,.03],frameon=False),'CSV exportieren')
-    for btn in buttons+[reset,export,mpp_button,group_clear,custom_button,import_button]+[b for _,m,p in counters for b in (m,p)]:
+    for btn in buttons+[reset,export,mpp_button,group_clear,custom_button,import_button,all_bp,no_bp]+[b for _,m,p in counters for b in (m,p)]:
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
@@ -169,7 +172,7 @@ def main():
         s,m,t=state['selected']; ns,nm,k=config(); state['selected']=(min(s,ns-1),min(m,nm-1),min(t,k-1)); s,m,t=state['selected']; state['busy']=True; sg.set_val(100*state['g'][s,m,t]); state['busy']=False
     def draw(_=None):
         if state['busy']: return
-        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); bp,compare,show_strings,show_modules=checks.get_status(); sd=False
+        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); compare,show_strings,show_modules=checks.get_status(); bp=state['bypass'][:ns,:nm].copy(); sd=False
         u_full=np.linspace(0,nm*VOC*1.035,2400); c_full=calculate(g,k,bp,sd,u_full); u=u_full.copy(); c=c_full.copy(); total=c.sum(axis=0); p=u*total
         # show generating quadrant; signed branch currents retained in sum
         valid=total>=-1e-8
@@ -184,7 +187,7 @@ def main():
         group_info.set_text('Vergleichsgruppe: '+(', '.join('M'+str(b+1) for b in chosen) if chosen else 'Strg + Klick auf Module desselben Strings'))
         for key,txt in count_text.items(): txt.set_text(str(state[key]))
         axc.clear()
-        axc.set_title('Lichtpfeile: PV-Modul | Grün: Bypass leitet | Orange: Auswahl',fontsize=9)
+        axc.set_title('Diode anklicken: dunkel = vorhanden, grün = leitet, grau gestrichelt = fehlt',fontsize=9)
         axc.set_xlim(-.65,nm+.4); axc.set_ylim(-.72,ns-.20); axc.invert_yaxis(); axc.set_aspect('equal',adjustable='box'); axc.axis('off')
         wire='#34495e'
         for a in range(ns):
@@ -206,7 +209,7 @@ def main():
                         axc.annotate('',xy=(mid+(dx+.15)*w,a-.025*h),xytext=(mid+dx*w,a-.145*h),arrowprops=dict(arrowstyle='->',color='#8a6500',lw=.8),zorder=4)
                     axc.text(mid,a+.145*h,f'{q*100:.0f} %',ha='center',va='center',fontsize=6 if k==3 or nm>5 else 8,zorder=4)
                     if in_group: axc.plot(mid,a-.23,'o',color='#88468d',ms=4)
-                    if bp:
+                    if bp[a,b]:
                         active=substring(np.array([ia]),q,k,False)[0]<-VD
                         col='#15966b' if active else wire
                         yy=a+.30; half=min(.055,.18*w); l=mid-half; r=mid+half
@@ -215,13 +218,19 @@ def main():
                         axc.add_patch(Polygon([(l,yy-half),(l,yy+half),(r,yy)],closed=True,facecolor=col,edgecolor=col))
                         axc.plot([r,r],[yy-half*1.25,yy+half*1.25],color=col,lw=1.7)
                         for xx in (x,x+w): axc.plot(xx,a,'o',color=wire,ms=2)
+                    else:
+                        # Placeholder is only a click target, not a connected branch.
+                        yy=a+.30; half=.055; l=mid-half; r=mid+half
+                        axc.add_patch(Rectangle((mid-.16,yy-.085),.32,.17,fill=False,edgecolor='#a0a9b2',linestyle='--',lw=.8))
+                        axc.add_patch(Polygon([(l,yy-half),(l,yy+half),(r,yy)],closed=True,fill=False,edgecolor='#a0a9b2',linestyle='--'))
+                        axc.plot([r,r],[yy-half*1.25,yy+half*1.25],color='#a0a9b2',ls='--',lw=1.)
                 axc.plot([b+.95,b+1.05 if b<nm-1 else nm+.05],[a,a],color=wire,lw=1.3)
                 if a==0: axc.text(b+.5,a-.30,f'M{b+1}',ha='center',fontsize=8)
         axc.plot([-.35,-.35],[0,ns-1],color=wire); axc.plot([nm+.05,nm+.05],[0,ns-1],color=wire)
         axc.plot([-.35,-.35],[-.23,0],color=wire); axc.plot([nm+.05,nm+.05],[-.23,0],color=wire)
         axc.plot([-.35,nm+.05],[-.23,-.23],'o',mfc='white',mec=wire,ms=5)
         axc.text(-.35,-.35,'−',ha='center',weight='bold'); axc.text(nm+.05,-.35,'+',ha='center',weight='bold')
-        info.set_text(f'Auswahl: String {s+1}, Modul {m+1}  |  G = {state["g"][s,m,t]*1000:.0f} W/m²')
+        info.set_text(f'Auswahl: S{s+1}, M{m+1} | G = {state["g"][s,m,t]*1000:.0f} W/m² | Bypass: '+('ja' if bp[s,m] else 'nein'))
         for ax,y,label in [(axi,total,'$I$ in A'),(axp,p,'$P$ in W')]:
             ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Gesamtkennlinie',zorder=2); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':') if show_op else None; ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
         # Equal illumination / identical strings have coincident curves; combine their labels.
@@ -240,7 +249,7 @@ def main():
             axi.plot(xx,yy,ls=style,lw=1.6,color=color,label=label,zorder=3)
             axp.plot(xx,xx*yy,ls=style,lw=1.6,color=color,label=label,zorder=3)
         if show_strings and ns>1:
-            for n,ids in enumerate(grouped([tuple(sorted(row[:,0])) for row in g]).values()):
+            for n,ids in enumerate(grouped([tuple(sorted(zip(row[:,0],bp[a]))) for a,row in enumerate(g)]).values()):
                 label='String '+', '.join(str(i+1) for i in ids)
                 if len(ids)>1: label+=' (identisch)'
                 component_curve(u_full,c_full[ids[0]],label,['#8b4ca5','#16877e','#b16c17','#ad4963'][n],'--')
@@ -248,19 +257,19 @@ def main():
             um=np.linspace(0,VOC*1.035,1200)
             for n,(light,ids) in enumerate(grouped([float(q) for q in g[s,:,0]]).items()):
                 label='S'+str(s+1)+' · M'+', M'.join(str(i+1) for i in ids)+f' ({light*100:.0f} %)'
-                im=calculate(np.array([[[light]]]),1,bp,False,um)[0]
+                im=calculate(np.array([[[light]]]),1,False,False,um)[0]
                 component_curve(um,im,label,plt.cm.Dark2(n%8),':')
         if len(chosen)>1:
             ug=np.linspace(0,len(chosen)*VOC*1.035,1600)
-            ig=calculate(g[s:s+1,chosen,:],1,bp,False,ug)[0]
+            ig=calculate(g[s:s+1,chosen,:],1,bp[s:s+1,chosen],False,ug)[0]
             component_curve(ug,ig,'Auswahl: '+ ' + '.join('M'+str(b+1) for b in chosen),'#88468d','-')
         elif len(chosen)==1 and (not show_modules or nm==1):
             ug=np.linspace(0,VOC*1.035,1200)
-            ig=calculate(g[s:s+1,chosen,:],1,bp,False,ug)[0]
+            ig=calculate(g[s:s+1,chosen,:],1,bp[s:s+1,chosen],False,ug)[0]
             component_curve(ug,ig,'Auswahl: M'+str(chosen[0]+1),'#88468d','-')
         if compare:
-            cc=calculate(g,k,not bp,sd,u_full).sum(axis=0)
-            component_curve(u_full,cc,'Ohne Bypass' if bp else 'Mit Bypass','#c16b25','-.')
+            cc=calculate(g,k,False,sd,u_full).sum(axis=0)
+            component_curve(u_full,cc,'Alle ohne Bypass','#c16b25','-.')
         # Keep the generating-quadrant view, including the individual curve end points.
         for ax in (axi,axp):
             ax.relim(); ax.autoscale_view(scalex=False,scaley=True); ax.set_ylim(bottom=0)
@@ -287,7 +296,10 @@ def main():
     def click(e):
         if e.inaxes!=axc or e.xdata is None: return
         ns,nm,k=config(); x,y=e.xdata,e.ydata; a=int(round(y)); b=int(np.floor(x)); d=int(np.floor((x-b-.05)/.90*k));
-        if 0<=a<ns and 0<=b<nm and 0<=d<k and abs(y-a)<.24:
+        if e.button!=1: return
+        if 0<=a<ns and 0<=b<nm and abs(x-(b+.5))<=.19 and abs(y-(a+.30))<=.09:
+            state['bypass'][a,b]=not state['bypass'][a,b]; draw(); return
+        if 0<=a<ns and 0<=b<nm and 0<=d<k and abs(y-a)<.21:
             old_s=state['selected'][0]
             if a!=old_s: state['group'].clear()
             state['selected']=(a,b,d)
@@ -302,7 +314,7 @@ def main():
     def count(key,delta):
         state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); state['group']={(a,b) for a,b in state['group'] if a<state['ns'] and b<state['nm']}; resize_voltage(); sync(); draw()
     def preset(idx):
-        state['busy']=True; state['g'][:]=1; state['group'].clear(); state['auto_mpp']=True; nm,ns=[(1,1),(4,1),(1,3)][idx]; state['nm']=nm; state['ns']=ns; state['selected']=(0,nm-1,0)
+        state['busy']=True; state['g'][:]=1; state['bypass'][:]=True; state['group'].clear(); state['auto_mpp']=True; nm,ns=[(1,1),(4,1),(1,3)][idx]; state['nm']=nm; state['ns']=ns; state['selected']=(0,nm-1,0)
         state['busy']=False; resize_voltage(); sync(); draw()
     def clear(_): state['g'][:]=1; sync(); draw()
     def save(_):
@@ -431,6 +443,9 @@ def main():
         state['auto_mpp']=True; draw()
     def clear_group(_):
         state['group'].clear(); draw()
+    def set_all_bypass(value):
+        state['bypass'][:]=value; draw()
+    all_bp.on_clicked(lambda _:set_all_bypass(True)); no_bp.on_clicked(lambda _:set_all_bypass(False))
     mpp_button.on_clicked(set_mpp); group_clear.on_clicked(clear_group); op_checks.on_clicked(draw)
     sg.on_changed(shade); su.on_changed(manual_voltage); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
     for j,b in enumerate(buttons): b.on_clicked(lambda _,j=j:preset(j))
