@@ -320,18 +320,52 @@ def main():
         import tkinter as tk
         root=tk.Tk(); root.withdraw(); root.attributes('-topmost',True); return root
     def custom_values(_):
-        from tkinter import simpledialog, messagebox
+        import tkinter as tk
+        from tkinter import ttk, simpledialog, messagebox
+
+        class ModuleDialog(simpledialog.Dialog):
+            def body(self, master):
+                ttk.Label(master,text='Leerlaufspannung U₀ in V:').grid(row=0,column=0,sticky='w',padx=8,pady=6)
+                ttk.Label(master,text='Kurzschlussstrom I_K in A:').grid(row=1,column=0,sticky='w',padx=8,pady=6)
+                self.voltage=ttk.Entry(master,width=16)
+                self.current=ttk.Entry(master,width=16)
+                self.voltage.grid(row=0,column=1,padx=8,pady=6)
+                self.current.grid(row=1,column=1,padx=8,pady=6)
+                self.voltage.insert(0,f'{VOC:g}'.replace('.',','))
+                self.current.insert(0,f'{ISC:g}'.replace('.',','))
+                ttk.Label(master,text='Dezimalkomma oder Dezimalpunkt möglich.').grid(row=2,column=0,columnspan=2,sticky='w',padx=8,pady=6)
+                self.voltage.bind('<FocusIn>',lambda e:self.voltage.selection_range(0,'end'))
+                self.current.bind('<FocusIn>',lambda e:self.current.selection_range(0,'end'))
+                return self.voltage
+
+            def validate(self):
+                for entry,minimum,name in [(self.voltage,.01,'Leerlaufspannung U₀'),(self.current,.001,'Kurzschlussstrom I_K')]:
+                    try:
+                        number=float(entry.get().strip().replace(',','.'))
+                        if not np.isfinite(number) or not minimum<=number<=1000:
+                            raise ValueError()
+                    except ValueError:
+                        messagebox.showerror('Ungültige Eingabe',f'{name}: Bitte eine Zahl zwischen {minimum:g} und 1000 eingeben.'.replace('.',','),parent=self)
+                        entry.focus_set()
+                        return False
+                return True
+
+            def apply(self):
+                self.result=(float(self.voltage.get().strip().replace(',','.')),
+                             float(self.current.get().strip().replace(',','.')))
+
         root=dialog_root()
         try:
-            value=simpledialog.askfloat('Benutzerdefiniertes Modul','Leerlaufspannung U0 in V:',initialvalue=VOC,minvalue=.01,maxvalue=1000,parent=root)
-            if value is None: return
-            current=simpledialog.askfloat('Benutzerdefiniertes Modul','Kurzschlussstrom IK in A:',initialvalue=ISC,minvalue=.001,maxvalue=1000,parent=root)
-            if current is None: return
-            set_parameters(value,current)
-            active_type.set_text(f'Aktiv: Benutzerdefiniert ({value:g} V / {current:g} A)'.replace('.',','))
-            status.set_text('Eigene Werte: Kennlinienform aus dem Referenzmodell skaliert.')
-            resize_voltage(); draw()
-        finally: root.destroy()
+            dialog=ModuleDialog(root,title='Benutzerdefiniertes Solarmodul')
+            result=dialog.result
+        finally:
+            root.destroy()
+        if result is None: return
+        value,current=result
+        set_parameters(value,current)
+        active_type.set_text(f'Aktiv: Benutzerdefiniert ({value:g} V / {current:g} A)'.replace('.',','))
+        status.set_text('Eigene Werte: Kennlinienform aus dem Referenzmodell skaliert.')
+        resize_voltage(); draw()
     def import_csv(_):
         from tkinter import filedialog, messagebox
         root=dialog_root()
