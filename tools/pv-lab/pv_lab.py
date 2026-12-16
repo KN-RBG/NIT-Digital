@@ -12,6 +12,7 @@ VOC, ISC, A, RS, RP, VD = 40., 10., 1.65, .25, 400., .5
 I0 = (ISC - VOC/RP)/(np.expm1(VOC/A)-np.expm1(ISC*RS/A))
 IPH = ISC + I0*np.expm1(ISC*RS/A)+ISC*RS/RP
 N=2400
+MEASURED=None
 # Illustrative module classes, not manufacturer specifications.
 MODULE_TYPES=[
     ('Kleinmodul',22.,5.5),
@@ -20,8 +21,13 @@ MODULE_TYPES=[
     ('Hochvoltmodul',50.,11.)
 ]
 def set_module_type(index):
-    global VOC,ISC,A,RS,RP,I0,IPH
-    _,VOC,ISC=MODULE_TYPES[index]
+    _,v,i=MODULE_TYPES[index]
+    set_parameters(v,i)
+
+def set_parameters(v,i):
+    global VOC,ISC,A,RS,RP,I0,IPH,MEASURED
+    VOC,ISC=float(v),float(i)
+    MEASURED=None
     # Scale the reference equivalent circuit consistently in voltage and current.
     vs=VOC/40.; cs=ISC/10.
     A=1.65*vs; RS=.25*vs/cs; RP=400.*vs/cs
@@ -30,7 +36,58 @@ def set_module_type(index):
     IPH=ISC+I0*np.expm1(ISC*RS/A)+ISC*RS/RP
 set_module_type(1)
 
+def read_curve(path):
+    """Read U in V and I in A, with optional header, comma/semicolon/tab delimiter."""
+    raw=Path(path).read_text(encoding='utf-8-sig')
+    rows=[line.strip() for line in raw.splitlines() if line.strip() and not line.lstrip().startswith('#')]
+    if not rows: raise ValueError('Die Datei ist leer.')
+    sep=';' if ';' in rows[0] else '\t' if '\t' in rows[0] else ','
+    points=[]
+    for n,row in enumerate(csv.reader(rows,delimiter=sep),1):
+        if len(row)<2: raise ValueError(f'Zeile {n}: Zwei Spalten U und I erforderlich.')
+        try: v,i=[float(x.strip().replace(',','.')) for x in row[:2]]
+        except ValueError:
+            if n==1 and row[0].strip().lower().startswith(('u','spannung','voltage')) and row[1].strip().lower().startswith(('i','strom','current')): continue
+            raise ValueError(f'Zeile {n}: Ungültiger Messwert.')
+        points.append((v,i))
+    if len(points)<3: raise ValueError('Mindestens drei Messpunkte erforderlich.')
+    a=np.asarray(sorted(points),dtype=float); u,i=a.T
+    if not np.all(np.isfinite(a)) or np.any(u<0) or np.any(i<0): raise ValueError('Nur endliche, nichtnegative Messwerte zulässig.')
+    if np.any(np.diff(u)<=0): raise ValueError('Spannungswerte müssen eindeutig sein.')
+    if abs(u[0])>1e-8 or abs(i[-1])>1e-8 or i[0]<=0 or u[-1]<=0: raise ValueError('Kurzschluss (U=0) und Leerlauf (I=0) müssen enthalten sein.')
+    if np.any(np.diff(i)>1e-9*i[0]): raise ValueError('Der Strom muss mit zunehmender Spannung monoton fallen oder gleich bleiben.')
+    if np.any(i[:-1]<=0): raise ValueError('I=0 darf erst am Leerlaufpunkt auftreten.')
+    return u,i
+
+def load_measured(path):
+    global MEASURED
+    u,i=read_curve(path)
+    set_parameters(u[-1],i[0])
+    MEASURED=(u,i)
+
+def measured_voltage(i,g):
+    # Empirical approximation: at fixed terminal voltage the photocurrent
+    # changes by (g-1)*Isc. At g=1 the original points are retained.
+    u,ref=MEASURED
+    target=i+(1.-g)*ISC
+    # Small strictly decreasing perturbation only for flat measured segments.
+    rr=ref.copy()
+    eps=ISC*1e-10
+    for j in range(len(rr)-2,-1,-1):
+        rr[j]=max(rr[j],rr[j+1]+eps)
+    v=np.interp(target,rr[::-1],u[::-1])
+    # Outside the measured range use the reference shunt slope and
+    # the last measured slope. This is a model, not measured reverse data.
+    high=target>rr[0]; low=target<rr[-1]
+    slope=max((rr[-2]-rr[-1])/(u[-1]-u[-2]),1/RP)
+    v=np.where(high,-(target-rr[0])*RP,v)
+    v=np.where(low,u[-1]+(rr[-1]-target)/slope,v)
+    return v
+
 def substring(i,g,k,bypass):
+    if MEASURED is not None:
+        v=measured_voltage(i,g)/k
+        return np.maximum(v,-VD) if bypass else v
     # monotone inverse of the diode equation; reverse breakdown deliberately omitted
     lo=np.full_like(i,-RP*(ISC*2+1)); hi=np.full_like(i,VOC+5)
     for _ in range(38):
@@ -44,6 +101,8 @@ def calculate(gs,k,bypass,diode,u):
     """gs: strings x modules x substrings; return signed currents at common voltage."""
     currents=[]
     i=np.unique(np.r_[np.linspace(-ISC,ISC*1.15,N), np.linspace(0,ISC*1.05,N),np.asarray(gs).ravel()*ISC])
+    if MEASURED is not None:
+        i=np.unique(np.r_[i,*[MEASURED[1]-(1.-g)*ISC for g in np.unique(gs)]])
     cache={}
     for string in gs:
         v=np.zeros_like(i)
@@ -80,24 +139,27 @@ def main():
         plus=Button(fig.add_axes([.35,y,.032,.029],frameon=False),'+')
         counters.append((key,minus,plus))
     sg=slider(.325,'Licht (%)',0,100,100,5)
-    type_text=fig.text(.055,.286,'Modultyp (für alle Module)',fontsize=10,weight='bold')
+    type_text=fig.text(.055,.286,'Modultyp (alle Module)',fontsize=10,weight='bold')
+    custom_button=Button(fig.add_axes([.255,.283,.10,.027]),'Eigene Werte')
+    import_button=Button(fig.add_axes([.36,.283,.105,.027]),'CSV laden')
+    active_type=fig.text(.055,.165,'Aktiv: Standardmodul',fontsize=8,color='#34495e')
     type_radio=RadioButtons(fig.add_axes([.055,.184,.195,.095]),[f'{name} · {v:g} V / {i:g} A' for name,v,i in MODULE_TYPES],active=1)
     type_radio.ax.set_axis_off()
     for label in type_radio.labels: label.set_fontsize(9)
     su=Slider(fig.add_axes([.65,.038,.23,.023]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
     mpp_button=Button(fig.add_axes([.915,.033,.055,.033]),'MPP')
     op_checks=CheckButtons(fig.add_axes([.55,.065,.42,.035]),['Arbeitspunkt anzeigen'],[True]); op_checks.ax.set_axis_off()
-    for label in checks.labels: label.set_fontsize(8)
     op_info=fig.text(.55,.105,'',fontsize=8)
     group_info=fig.text(.055,.087,'',fontsize=8,color='#88468d')
     group_clear=Button(fig.add_axes([.30,.105,.15,.035]),'Vergleich zurücksetzen')
     checks=CheckButtons(fig.add_axes([.255,.185,.23,.095]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (gewählter String)'],[True,False,True,True])
     checks.ax.set_axis_off()
+    for label in checks.labels: label.set_fontsize(8)
     names=['Einzelmodul','Reihe','Parallel']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.105,.076,.035],frameon=False),name))
-    fig.text(.055,.153,'Versuchsvorlagen',fontsize=11,weight='bold')
+    fig.text(.055,.145,'Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.045,.13,.035],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.045,.12,.035],frameon=False),'CSV exportieren')
-    for btn in buttons+[reset,export,mpp_button,group_clear]+[b for _,m,p in counters for b in (m,p)]:
+    for btn in buttons+[reset,export,mpp_button,group_clear,custom_button,import_button]+[b for _,m,p in counters for b in (m,p)]:
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
@@ -252,8 +314,38 @@ def main():
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
     def change_type(label):
         idx=[item[0] for item in MODULE_TYPES].index(label.split(' · ')[0])
-        set_module_type(idx); resize_voltage(); draw()
+        set_module_type(idx); status.set_text(''); active_type.set_text('Aktiv: '+MODULE_TYPES[idx][0]); resize_voltage(); draw()
     type_radio.on_clicked(change_type)
+    def dialog_root():
+        import tkinter as tk
+        root=tk.Tk(); root.withdraw(); root.attributes('-topmost',True); return root
+    def custom_values(_):
+        from tkinter import simpledialog, messagebox
+        root=dialog_root()
+        try:
+            value=simpledialog.askfloat('Benutzerdefiniertes Modul','Leerlaufspannung U0 in V:',initialvalue=VOC,minvalue=.01,maxvalue=1000,parent=root)
+            if value is None: return
+            current=simpledialog.askfloat('Benutzerdefiniertes Modul','Kurzschlussstrom IK in A:',initialvalue=ISC,minvalue=.001,maxvalue=1000,parent=root)
+            if current is None: return
+            set_parameters(value,current)
+            active_type.set_text(f'Aktiv: Benutzerdefiniert ({value:g} V / {current:g} A)'.replace('.',','))
+            status.set_text('Eigene Werte: Kennlinienform aus dem Referenzmodell skaliert.')
+            resize_voltage(); draw()
+        finally: root.destroy()
+    def import_csv(_):
+        from tkinter import filedialog, messagebox
+        root=dialog_root()
+        try:
+            filename=filedialog.askopenfilename(parent=root,title='Modulkennlinie: U (V), I (A)',filetypes=[('CSV','*.csv'),('Text','*.txt'),('Alle Dateien','*.*')])
+            if not filename: return
+            try: load_measured(filename)
+            except (ValueError,OSError) as exc:
+                messagebox.showerror('CSV konnte nicht geladen werden',str(exc),parent=root); return
+            active_type.set_text('Aktiv: CSV · '+Path(filename).stem[:28])
+            status.set_text('CSV: 100 % = Messbedingungen; Verschattung und Rückwärtsbereich modelliert.')
+            resize_voltage(); draw()
+        finally: root.destroy()
+    custom_button.on_clicked(custom_values); import_button.on_clicked(import_csv)
     def manual_voltage(_):
         if not state['busy']: state['auto_mpp']=False; draw()
     def set_mpp(_):
