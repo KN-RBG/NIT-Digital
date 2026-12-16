@@ -1,7 +1,7 @@
 """NwT – Photovoltaik: interaktives didaktisches Modell. Python 3, numpy, matplotlib."""
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button, CheckButtons
+from matplotlib.widgets import Slider, Button, CheckButtons, RadioButtons
 from matplotlib.patches import Rectangle, Polygon
 from matplotlib.ticker import FuncFormatter
 import csv
@@ -12,6 +12,23 @@ VOC, ISC, A, RS, RP, VD = 40., 10., 1.65, .25, 400., .5
 I0 = (ISC - VOC/RP)/(np.expm1(VOC/A)-np.expm1(ISC*RS/A))
 IPH = ISC + I0*np.expm1(ISC*RS/A)+ISC*RS/RP
 N=2400
+# Illustrative module classes, not manufacturer specifications.
+MODULE_TYPES=[
+    ('Kleinmodul',22.,5.5),
+    ('Standardmodul',40.,10.),
+    ('Hochstrommodul',41.,14.),
+    ('Hochvoltmodul',50.,11.)
+]
+def set_module_type(index):
+    global VOC,ISC,A,RS,RP,I0,IPH
+    _,VOC,ISC=MODULE_TYPES[index]
+    # Scale the reference equivalent circuit consistently in voltage and current.
+    vs=VOC/40.; cs=ISC/10.
+    A=1.65*vs; RS=.25*vs/cs; RP=400.*vs/cs
+    # Calibrate exactly to open circuit and short circuit at full illumination.
+    I0=(ISC+(ISC*RS-VOC)/RP)/(np.expm1(VOC/A)-np.expm1(ISC*RS/A))
+    IPH=ISC+I0*np.expm1(ISC*RS/A)+ISC*RS/RP
+set_module_type(1)
 
 def substring(i,g,k,bypass):
     # monotone inverse of the diode equation; reverse breakdown deliberately omitted
@@ -46,29 +63,35 @@ def main():
     plt.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False})
     fig=plt.figure(figsize=(15,9),facecolor='#f5f8fb'); fig.canvas.manager.set_window_title('NwT – Photovoltaik')
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17,y=.975)
-    axc=fig.add_axes([.055,.50,.40,.365]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.13,.42,.32]);
+    axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.13,.42,.32]);
+    axlegend=fig.add_axes([.055,.475,.40,.085]); axlegend.axis('off')
     fig.text(.055,.925,'1  Schaltung',fontsize=12,weight='bold')
     fig.text(.055,.900,'Klick: Modul bearbeiten | Strg + Klick: Vergleichsgruppe wählen',fontsize=10)
-    fig.text(.055,.465,'2  Einstellungen',fontsize=12,weight='bold')
+    fig.text(.055,.455,'2  Einstellungen',fontsize=12,weight='bold')
     fig.text(.55,.925,'3  Kennlinien',fontsize=12,weight='bold')
     state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1,'group':set(),'auto_mpp':True}
     state['g'][0,3,:]=1
     def slider(y,label,lo,hi,val,step): return Slider(fig.add_axes([.20,y,.23,.025]),label,lo,hi,valinit=val,valstep=step)
     counters=[]; count_text={}
-    for y,key,label in [(.405,'nm','Module je String'),(.365,'ns','Parallele Strings')]:
+    for y,key,label in [(.395,'nm','Module je String'),(.36,'ns','Parallele Strings')]:
         fig.text(.055,y+.012,label,va='center')
         minus=Button(fig.add_axes([.25,y,.032,.029],frameon=False),'−')
         count_text[key]=fig.text(.315,y+.015,str(state[key]),ha='center',va='center',weight='bold',fontsize=13)
         plus=Button(fig.add_axes([.35,y,.032,.029],frameon=False),'+')
         counters.append((key,minus,plus))
     sg=slider(.325,'Licht (%)',0,100,100,5)
+    type_text=fig.text(.055,.286,'Modultyp (für alle Module)',fontsize=10,weight='bold')
+    type_radio=RadioButtons(fig.add_axes([.055,.184,.195,.095]),[f'{name} · {v:g} V / {i:g} A' for name,v,i in MODULE_TYPES],active=1)
+    type_radio.ax.set_axis_off()
+    for label in type_radio.labels: label.set_fontsize(9)
     su=Slider(fig.add_axes([.65,.038,.23,.023]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
     mpp_button=Button(fig.add_axes([.915,.033,.055,.033]),'MPP')
     op_checks=CheckButtons(fig.add_axes([.55,.065,.42,.035]),['Arbeitspunkt anzeigen'],[True]); op_checks.ax.set_axis_off()
+    for label in checks.labels: label.set_fontsize(8)
     op_info=fig.text(.55,.105,'',fontsize=8)
-    group_info=fig.text(.055,.175,'',fontsize=8,color='#88468d')
+    group_info=fig.text(.055,.087,'',fontsize=8,color='#88468d')
     group_clear=Button(fig.add_axes([.30,.105,.15,.035]),'Vergleich zurücksetzen')
-    checks=CheckButtons(fig.add_axes([.055,.18,.39,.135]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (ausgewählter String)'],[True,False,True,True])
+    checks=CheckButtons(fig.add_axes([.255,.185,.23,.095]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (gewählter String)'],[True,False,True,True])
     checks.ax.set_axis_off()
     names=['Einzelmodul','Reihe','Parallel']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.105,.076,.035],frameon=False),name))
@@ -78,7 +101,7 @@ def main():
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
-    info=fig.text(.055,.433,'',fontsize=9); status=fig.text(.055,.012,'',fontsize=9)
+    info=fig.text(.055,.425,'',fontsize=9); status=fig.text(.055,.012,'',fontsize=9)
     def config(): return state['ns'],state['nm'],1
     def sync():
         s,m,t=state['selected']; ns,nm,k=config(); state['selected']=(min(s,ns-1),min(m,nm-1),min(t,k-1)); s,m,t=state['selected']; state['busy']=True; sg.set_val(100*state['g'][s,m,t]); state['busy']=False
@@ -184,7 +207,13 @@ def main():
         axp.plot(u[j],p[j],'o',color='#25936a',label='Globaler MPP')
         if show_op:
             axi.plot(up,ip,'ko',ms=5,label='Arbeitspunkt'); axp.plot(up,pp,'ko',ms=5,label='Arbeitspunkt')
-        axi.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1); axp.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1)
+        # One shared legend, completely outside both graph areas.
+        axlegend.clear(); axlegend.axis('off')
+        handles,labels=axp.get_legend_handles_labels()
+        axlegend.legend(handles,labels,loc='center left',ncol=2 if len(labels)<=8 else 3,
+                        fontsize=7 if len(labels)<=8 else 6,frameon=False,
+                        handlelength=2.2,columnspacing=.8,labelspacing=.35,
+                        borderaxespad=0.)
         fmt=lambda x:f'{x:.1f}'.replace('.',',')
         axi.set_title('Strom-Spannungs-Kennlinie (I-U)',fontsize=10)
         axp.set_title(f'Leistungskennlinie (P-U) | MPP: {fmt(p[j])} W bei {fmt(u[j])} V',fontsize=10)
@@ -207,7 +236,7 @@ def main():
     def changed(_):
         if not state["busy"]: sync(); draw()
     def resize_voltage():
-        state['busy']=True; su.valmax=state['nm']*VOC; su.ax.set_xlim(0,su.valmax); su.set_val(min(su.val,su.valmax)); state['busy']=False
+        state['busy']=True; su.valmax=state['nm']*VOC*1.035; su.ax.set_xlim(0,su.valmax); su.set_val(min(su.val,su.valmax)); state['busy']=False
     def count(key,delta):
         state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); state['group']={(a,b) for a,b in state['group'] if a<state['ns'] and b<state['nm']}; resize_voltage(); sync(); draw()
     def preset(idx):
@@ -221,6 +250,10 @@ def main():
         status.set_text(f'Gespeichert: {path}'); fig.canvas.draw_idle()
     for key,minus,plus in counters:
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
+    def change_type(label):
+        idx=[item[0] for item in MODULE_TYPES].index(label.split(' · ')[0])
+        set_module_type(idx); resize_voltage(); draw()
+    type_radio.on_clicked(change_type)
     def manual_voltage(_):
         if not state['busy']: state['auto_mpp']=False; draw()
     def set_mpp(_):
@@ -230,5 +263,5 @@ def main():
     mpp_button.on_clicked(set_mpp); group_clear.on_clicked(clear_group); op_checks.on_clicked(draw)
     sg.on_changed(shade); su.on_changed(manual_voltage); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
     for j,b in enumerate(buttons): b.on_clicked(lambda _,j=j:preset(j))
-    reset.on_clicked(clear); export.on_clicked(save); draw(); plt.show()
+    reset.on_clicked(clear); export.on_clicked(save); resize_voltage(); draw(); plt.show()
 if __name__=='__main__': main()
