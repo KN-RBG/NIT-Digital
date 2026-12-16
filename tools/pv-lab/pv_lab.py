@@ -122,7 +122,7 @@ def main():
     plt.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False})
     fig=plt.figure(figsize=(15,9),facecolor='#f5f8fb'); fig.canvas.manager.set_window_title('NwT – Photovoltaik')
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17,y=.975)
-    axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.13,.42,.32]);
+    axc=fig.add_axes([.055,.57,.40,.29]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.205,.42,.245]);
     axlegend=fig.add_axes([.055,.475,.40,.085]); axlegend.axis('off')
     fig.text(.055,.925,'1  Schaltung',fontsize=12,weight='bold')
     fig.text(.055,.900,'Klick: Modul bearbeiten | Strg + Klick: Vergleichsgruppe wählen',fontsize=10)
@@ -142,23 +142,23 @@ def main():
     type_text=fig.text(.055,.286,'Modultyp (alle Module)',fontsize=10,weight='bold')
     custom_button=Button(fig.add_axes([.255,.283,.10,.027]),'Eigene Werte')
     import_button=Button(fig.add_axes([.36,.283,.105,.027]),'CSV laden')
-    active_type=fig.text(.055,.165,'Aktiv: Standardmodul',fontsize=8,color='#34495e')
-    type_radio=RadioButtons(fig.add_axes([.055,.184,.195,.095]),[f'{name} · {v:g} V / {i:g} A' for name,v,i in MODULE_TYPES],active=1)
+    active_type=fig.text(.055,.157,'Aktiv: Standardmodul',fontsize=8,color='#34495e')
+    type_radio=RadioButtons(fig.add_axes([.055,.174,.195,.106]),[f'{name} · {v:g} V / {i:g} A'.replace('.',',') for name,v,i in MODULE_TYPES]+['Benutzerdefiniert','CSV-Kennlinie'],active=1)
     type_radio.ax.set_axis_off()
     for label in type_radio.labels: label.set_fontsize(9)
-    su=Slider(fig.add_axes([.65,.038,.23,.023]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
+    su=Slider(fig.add_axes([.65,.038,.215,.023]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
     mpp_button=Button(fig.add_axes([.915,.033,.055,.033]),'MPP')
-    op_checks=CheckButtons(fig.add_axes([.55,.065,.42,.035]),['Arbeitspunkt anzeigen'],[True]); op_checks.ax.set_axis_off()
-    op_info=fig.text(.55,.105,'',fontsize=8)
-    group_info=fig.text(.055,.087,'',fontsize=8,color='#88468d')
-    group_clear=Button(fig.add_axes([.30,.105,.15,.035]),'Vergleich zurücksetzen')
+    op_checks=CheckButtons(fig.add_axes([.55,.085,.42,.035]),['Arbeitspunkt anzeigen'],[True]); op_checks.ax.set_axis_off()
+    op_info=fig.text(.55,.135,'',fontsize=8)
+    group_info=fig.text(.055,.079,'',fontsize=8,color='#88468d')
+    group_clear=Button(fig.add_axes([.30,.096,.15,.03]),'Vergleich zurücksetzen')
     checks=CheckButtons(fig.add_axes([.255,.185,.23,.095]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (gewählter String)'],[True,False,True,True])
     checks.ax.set_axis_off()
     for label in checks.labels: label.set_fontsize(8)
     names=['Einzelmodul','Reihe','Parallel']; buttons=[]
-    for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.105,.076,.035],frameon=False),name))
-    fig.text(.055,.145,'Versuchsvorlagen',fontsize=11,weight='bold')
-    reset=Button(fig.add_axes([.055,.045,.13,.035],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.045,.12,.035],frameon=False),'CSV exportieren')
+    for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.096,.076,.03],frameon=False),name))
+    fig.text(.055,.137,'Versuchsvorlagen',fontsize=11,weight='bold')
+    reset=Button(fig.add_axes([.055,.038,.13,.03],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.038,.12,.03],frameon=False),'CSV exportieren')
     for btn in buttons+[reset,export,mpp_button,group_clear,custom_button,import_button]+[b for _,m,p in counters for b in (m,p)]:
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
@@ -312,10 +312,24 @@ def main():
         status.set_text(f'Gespeichert: {path}'); fig.canvas.draw_idle()
     for key,minus,plus in counters:
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
+    state['type_idx']=1; state['custom_values']=None; state['csv_path']=None
+    def select_radio(idx):
+        old=type_radio.eventson; type_radio.eventson=False
+        try: type_radio.set_active(idx)
+        finally: type_radio.eventson=old
     def change_type(label):
-        idx=[item[0] for item in MODULE_TYPES].index(label.split(' · ')[0])
-        set_module_type(idx); status.set_text(''); active_type.set_text('Aktiv: '+MODULE_TYPES[idx][0]); resize_voltage(); draw()
-    type_radio.on_clicked(change_type)
+        if label=='Benutzerdefiniert':
+            if state['custom_values'] is None: custom_values(None)
+            else: apply_custom(*state['custom_values'])
+        elif label=='CSV-Kennlinie':
+            if state['csv_path'] is None: import_csv(None)
+            else:
+                try: apply_csv(state['csv_path'])
+                except (ValueError,OSError): import_csv(None)
+        else:
+            idx=[item[0] for item in MODULE_TYPES].index(label.split(' · ')[0])
+            set_module_type(idx); state['type_idx']=idx; status.set_text(''); active_type.set_text('Aktiv: '+MODULE_TYPES[idx][0]); resize_voltage(); draw()
+        select_radio(state['type_idx'])
     def dialog_root():
         import tkinter as tk
         root=tk.Tk(); root.withdraw(); root.attributes('-topmost',True); return root
@@ -326,20 +340,28 @@ def main():
         class ModuleDialog(simpledialog.Dialog):
             def body(self, master):
                 ttk.Label(master,text='Leerlaufspannung U₀ in V:').grid(row=0,column=0,sticky='w',padx=8,pady=6)
-                ttk.Label(master,text='Kurzschlussstrom I_K in A:').grid(row=1,column=0,sticky='w',padx=8,pady=6)
+                from matplotlib.figure import Figure
+                from matplotlib.backends.backend_agg import FigureCanvasAgg
+                from PIL import Image, ImageTk
+                label_fig=Figure(figsize=(2.65,.33),dpi=110,facecolor='#f0f0f0')
+                label_fig.text(.025,.5,r'Kurzschlussstrom $I_K$ in A:',va='center',fontsize=10)
+                canvas=FigureCanvasAgg(label_fig); canvas.draw()
+                self.current_label=ImageTk.PhotoImage(Image.fromarray(np.asarray(canvas.buffer_rgba()).copy()),master=master)
+                ttk.Label(master,image=self.current_label).grid(row=1,column=0,sticky='w',padx=8,pady=6)
                 self.voltage=ttk.Entry(master,width=16)
                 self.current=ttk.Entry(master,width=16)
                 self.voltage.grid(row=0,column=1,padx=8,pady=6)
                 self.current.grid(row=1,column=1,padx=8,pady=6)
-                self.voltage.insert(0,f'{VOC:g}'.replace('.',','))
-                self.current.insert(0,f'{ISC:g}'.replace('.',','))
+                v0,i0=state['custom_values'] or (VOC,ISC)
+                self.voltage.insert(0,f'{v0:g}'.replace('.',','))
+                self.current.insert(0,f'{i0:g}'.replace('.',','))
                 ttk.Label(master,text='Dezimalkomma oder Dezimalpunkt möglich.').grid(row=2,column=0,columnspan=2,sticky='w',padx=8,pady=6)
                 self.voltage.bind('<FocusIn>',lambda e:self.voltage.selection_range(0,'end'))
                 self.current.bind('<FocusIn>',lambda e:self.current.selection_range(0,'end'))
                 return self.voltage
 
             def validate(self):
-                for entry,minimum,name in [(self.voltage,.01,'Leerlaufspannung U₀'),(self.current,.001,'Kurzschlussstrom I_K')]:
+                for entry,minimum,name in [(self.voltage,.01,'Leerlaufspannung U₀'),(self.current,.001,'Kurzschlussstrom')]:
                     try:
                         number=float(entry.get().strip().replace(',','.'))
                         if not np.isfinite(number) or not minimum<=number<=1000:
@@ -360,9 +382,12 @@ def main():
             result=dialog.result
         finally:
             root.destroy()
-        if result is None: return
-        value,current=result
+        if result is None:
+            select_radio(state['type_idx']); return
+        apply_custom(*result)
+    def apply_custom(value,current):
         set_parameters(value,current)
+        state['custom_values']=(value,current); state['type_idx']=4; select_radio(4)
         active_type.set_text(f'Aktiv: Benutzerdefiniert ({value:g} V / {current:g} A)'.replace('.',','))
         status.set_text('Eigene Werte: Kennlinienform aus dem Referenzmodell skaliert.')
         resize_voltage(); draw()
@@ -371,14 +396,19 @@ def main():
         root=dialog_root()
         try:
             filename=filedialog.askopenfilename(parent=root,title='Modulkennlinie: U (V), I (A)',filetypes=[('CSV','*.csv'),('Text','*.txt'),('Alle Dateien','*.*')])
-            if not filename: return
-            try: load_measured(filename)
+            if not filename:
+                select_radio(state['type_idx']); return
+            try: apply_csv(filename)
             except (ValueError,OSError) as exc:
-                messagebox.showerror('CSV konnte nicht geladen werden',str(exc),parent=root); return
-            active_type.set_text('Aktiv: CSV · '+Path(filename).stem[:28])
-            status.set_text('CSV: 100 % = Messbedingungen; Verschattung und Rückwärtsbereich modelliert.')
-            resize_voltage(); draw()
+                messagebox.showerror('CSV konnte nicht geladen werden',str(exc),parent=root); select_radio(state['type_idx']); return
         finally: root.destroy()
+    def apply_csv(filename):
+        load_measured(filename)
+        state['csv_path']=filename; state['type_idx']=5; select_radio(5)
+        active_type.set_text('Aktiv: CSV · '+Path(filename).stem[:28])
+        status.set_text('CSV: 100 % = Messbedingungen; Verschattung und Rückwärtsbereich modelliert.')
+        resize_voltage(); draw()
+    type_radio.on_clicked(change_type)
     custom_button.on_clicked(custom_values); import_button.on_clicked(import_csv)
     def manual_voltage(_):
         if not state['busy']: state['auto_mpp']=False; draw()
