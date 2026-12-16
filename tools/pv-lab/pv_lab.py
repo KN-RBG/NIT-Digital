@@ -44,17 +44,22 @@ def peaks(p):
 
 def main():
     plt.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False})
-    fig=plt.figure(figsize=(14,8)); fig.canvas.manager.set_window_title('NwT – Photovoltaik')
+    fig=plt.figure(figsize=(15,9)); fig.canvas.manager.set_window_title('NwT – Photovoltaik')
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17)
-    axc=fig.add_axes([.055,.46,.39,.43]); axi=fig.add_axes([.53,.55,.44,.33]); axp=fig.add_axes([.53,.13,.44,.33]);
+    axc=fig.add_axes([.055,.50,.39,.36]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.13,.42,.32]);
+    fig.text(.055,.91,'1  Versuch auswählen oder Module verschalten',fontsize=12,weight='bold')
+    fig.text(.055,.885,'Module anklicken, danach Bestrahlungsstärke verändern.',fontsize=10)
+    fig.text(.055,.47,'2  Einstellungen verändern',fontsize=12,weight='bold')
+    fig.text(.55,.91,'3  Kennlinien untersuchen',fontsize=12,weight='bold')
     state={'g':np.ones((4,8,3)), 'selected':(0,3,0),'busy':False,'data':None}
     state['g'][0,3,:]=.5
     def slider(y,label,lo,hi,val,step): return Slider(fig.add_axes([.20,y,.23,.025]),label,lo,hi,valinit=val,valstep=step)
-    sm=slider(.405,'Module / String',1,8,4,1); ss=slider(.365,'Strings',1,4,1,1); sg=slider(.325,'Bestrahlung (%)',0,100,50,5); su=Slider(fig.add_axes([.63,.045,.30,.025]),'Arbeitspunkt (%)',0,100,valinit=65,valstep=.5)
-    radio=RadioButtons(fig.add_axes([.055,.19,.15,.105]),['1 Teilbereich','3 Teilbereiche'],active=0)
-    checks=CheckButtons(fig.add_axes([.23,.17,.24,.135]),['Bypassdioden','Stringdioden','Vergleich ohne Bypass'],[True,False,True])
-    names=['Einzelmodul','Reihe','Parallel','Teilverschattung','Teilbereich']; buttons=[]
+    sm=slider(.405,'Module in Reihe',1,8,4,1); ss=slider(.365,'Parallele Strings',1,4,1,1); sg=slider(.325,'Licht (%)',0,100,50,5); su=Slider(fig.add_axes([.63,.045,.30,.025]),'Arbeitspunkt (%)',0,100,valinit=65,valstep=.5)
+    radio=RadioButtons(fig.add_axes([.055,.19,.16,.105]),['1 Diode / Modul','3 Dioden / Modul'],active=0)
+    checks=CheckButtons(fig.add_axes([.23,.19,.24,.105]),['Bypassdioden','Vergleich ohne Bypass'],[True,True])
+    names=['Einzelmodul','Reihe','Parallel','Schatten','Teilbereich']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.045+j*.088,.105,.085,.037]),name))
+    fig.text(.055,.153,'4  Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.045,.13,.035]),'Alle unverschattet'); export=Button(fig.add_axes([.20,.045,.12,.035]),'CSV exportieren')
     info=fig.text(.055,.435,'',fontsize=9); status=fig.text(.055,.012,'',fontsize=9)
     def config(): return int(ss.val),int(sm.val),1 if radio.value_selected.startswith('1') else 3
@@ -62,14 +67,14 @@ def main():
         s,m,t=state['selected']; ns,nm,k=config(); state['selected']=(min(s,ns-1),min(m,nm-1),min(t,k-1)); s,m,t=state['selected']; state['busy']=True; sg.set_val(100*state['g'][s,m,t]); state['busy']=False
     def draw(_=None):
         if state['busy']: return
-        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); bp,sd,compare=checks.get_status()
+        ns,nm,k=config(); s,m,t=state['selected']; g=state['g'][:ns,:nm,:k].copy(); bp,compare=checks.get_status(); sd=False
         u=np.linspace(0,nm*VOC*1.035,2400); c=calculate(g,k,bp,sd,u); total=c.sum(axis=0); p=u*total
         # show generating quadrant; signed branch currents retained in sum
         valid=total>=-1e-8
         if not np.any(valid): valid[0]=True
         u=u[valid]; c=c[:,valid]; total=np.maximum(total[valid],0); p=u*total
         j=int(np.argmax(p)); up=min(u[-1],su.val/100*nm*VOC); ip=np.interp(up,u,total); pp=up*ip
-        axc.clear(); axc.set_title('Schaltung – Teilbereich anklicken'); axc.set_xlim(-.65,nm+.4); axc.set_ylim(-.65,ns-.15); axc.invert_yaxis(); axc.axis('off')
+        axc.clear(); axc.set_title('Dunkel = viel Licht  |  Hell = Schatten  |  Grün = Bypass leitet',fontsize=9); axc.set_xlim(-.65,nm+.4); axc.set_ylim(-.65,ns-.15); axc.invert_yaxis(); axc.axis('off')
         for a in range(ns):
             axc.plot([-.35,nm-.05],[a,a],color='.25',lw=1.3,zorder=0)
             axc.text(-.42,a,f'S{a+1}',ha='right',va='center',fontsize=8)
