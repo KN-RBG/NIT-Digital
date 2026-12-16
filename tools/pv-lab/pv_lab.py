@@ -339,15 +339,22 @@ def main():
 
         class ModuleDialog(simpledialog.Dialog):
             def body(self, master):
-                ttk.Label(master,text='Leerlaufspannung U₀ in V:').grid(row=0,column=0,sticky='w',padx=8,pady=6)
                 from matplotlib.figure import Figure
                 from matplotlib.backends.backend_agg import FigureCanvasAgg
                 from PIL import Image, ImageTk
-                label_fig=Figure(figsize=(2.65,.33),dpi=110,facecolor='#f0f0f0')
-                label_fig.text(.025,.5,r'Kurzschlussstrom $I_K$ in A:',va='center',fontsize=10)
-                canvas=FigureCanvasAgg(label_fig); canvas.draw()
-                self.current_label=ImageTk.PhotoImage(Image.fromarray(np.asarray(canvas.buffer_rgba()).copy()),master=master)
-                ttk.Label(master,image=self.current_label).grid(row=1,column=0,sticky='w',padx=8,pady=6)
+                from tkinter import font as tkfont
+                style=ttk.Style(master)
+                bg=style.lookup('TLabel','background') or master.cget('background')
+                dpi=master.winfo_fpixels('1i')
+                size=abs(tkfont.nametofont('TkDefaultFont').actual('size'))
+                self.math_labels=[]
+                for row,caption in enumerate([r'Leerlaufspannung $U_0$ in V:',r'Kurzschlussstrom $I_K$ in A:']):
+                    label_fig=Figure(figsize=(2.65,.25),dpi=dpi,facecolor=bg)
+                    label_fig.text(.01,.5,caption,va='center',fontsize=size,fontfamily='DejaVu Sans')
+                    canvas=FigureCanvasAgg(label_fig); canvas.draw()
+                    photo=ImageTk.PhotoImage(Image.fromarray(np.asarray(canvas.buffer_rgba()).copy()),master=master)
+                    self.math_labels.append(photo)
+                    ttk.Label(master,image=photo).grid(row=row,column=0,sticky='w',padx=8,pady=4)
                 self.voltage=ttk.Entry(master,width=16)
                 self.current=ttk.Entry(master,width=16)
                 self.voltage.grid(row=0,column=1,padx=8,pady=6)
@@ -359,6 +366,14 @@ def main():
                 self.voltage.bind('<FocusIn>',lambda e:self.voltage.selection_range(0,'end'))
                 self.current.bind('<FocusIn>',lambda e:self.current.selection_range(0,'end'))
                 return self.voltage
+
+            def buttonbox(self):
+                box=ttk.Frame(self)
+                ttk.Button(box,text='OK',width=12,command=self.ok).pack(side='left',padx=5,pady=5)
+                ttk.Button(box,text='Abbrechen',width=12,command=self.cancel).pack(side='left',padx=5,pady=5)
+                self.bind('<Return>',self.ok)
+                self.bind('<Escape>',self.cancel)
+                box.pack()
 
             def validate(self):
                 for entry,minimum,name in [(self.voltage,.01,'Leerlaufspannung U₀'),(self.current,.001,'Kurzschlussstrom')]:
