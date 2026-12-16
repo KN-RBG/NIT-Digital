@@ -212,7 +212,8 @@ def main():
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.096,.076,.03],frameon=False),name))
     fig.text(.055,.137,'Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.038,.13,.03],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.038,.12,.03],frameon=False),'CSV exportieren')
-    for btn in buttons+[reset,export,mpp_button,group_clear,custom_button,import_button,all_bp,no_bp]+[b for _,m,p in counters for b in (m,p)]:
+    image_export=Button(fig.add_axes([.33,.038,.135,.03],frameon=False),'Diagrammexport')
+    for btn in buttons+[reset,export,image_export,mpp_button,group_clear,custom_button,import_button,all_bp,no_bp]+[b for _,m,p in counters for b in (m,p)]:
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
@@ -537,6 +538,79 @@ def main():
         resize_voltage(); draw()
     type_radio.on_clicked(change_type)
     custom_button.on_clicked(custom_values); import_button.on_clicked(import_csv)
+    def export_diagrams(_):
+        import tkinter as tk
+        from tkinter import ttk, simpledialog, filedialog, messagebox
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        class ExportDialog(simpledialog.Dialog):
+            def body(self,master):
+                self.mode=tk.StringVar(master,value='both')
+                self.legend=tk.BooleanVar(master,value=True)
+                self.op=tk.BooleanVar(master,value=True)
+                self.details=tk.BooleanVar(master,value=True)
+                for label,value in [('Beide Diagramme','both'),('Strom-Spannungs-Kennlinie','iu'),('Leistungskennlinie','pu')]:
+                    ttk.Radiobutton(master,text=label,variable=self.mode,value=value).pack(anchor='w',padx=12,pady=4)
+                for label,var in [('Legende',self.legend),('Arbeitspunkt (falls eingeblendet)',self.op),('Moduldaten und Bestrahlung',self.details)]:
+                    ttk.Checkbutton(master,text=label,variable=var).pack(anchor='w',padx=12,pady=4)
+            def apply(self):
+                self.result=(self.mode.get(),self.legend.get(),self.op.get(),self.details.get())
+            def buttonbox(self):
+                box=ttk.Frame(self); box.pack()
+                ttk.Button(box,text='Weiter',command=self.ok).pack(side='left',padx=5,pady=5)
+                ttk.Button(box,text='Abbrechen',command=self.cancel).pack(side='left',padx=5,pady=5)
+                self.bind('<Return>',self.ok); self.bind('<Escape>',self.cancel)
+        root=dialog_root()
+        try:
+            choice=ExportDialog(root,title='Diagramme als PNG exportieren').result
+            if choice is None: return
+            mode,legend,show_point,details=choice
+            filename=filedialog.asksaveasfilename(parent=root,title='Diagramm speichern',defaultextension='.png',filetypes=[('PNG-Bild','*.png')],initialfile={'both':'pv_diagramme.png','iu':'pv_iu_kennlinie.png','pu':'pv_pu_kennlinie.png'}[mode])
+            if not filename: return
+            sources=[axi,axp] if mode=='both' else [axi if mode=='iu' else axp]
+            # Create an independent export figure: no buttons, sliders or screenshots.
+            ns,nm,k=config()
+            metadata=[]
+            if details:
+                metadata=[active_type.get_text(),f'{nm} Module je String | {ns} parallele Strings']
+                for a in range(ns):
+                    vals=', '.join(f'M{b+1}: {state["g"][a,b,0]*100:.0f} %'+(' (ohne D)' if not state['bypass'][a,b] else '') for b in range(nm))
+                    metadata.append(f'String {a+1}: '+vals)
+            h=3.65*len(sources)+.6+(.23*len(metadata) if details else 0)
+            out=Figure(figsize=(10,h),facecolor='white',layout='constrained')
+            FigureCanvasAgg(out)
+            if metadata: out.suptitle('\n'.join(metadata),fontsize=9)
+            axes=out.subplots(len(sources),1,squeeze=False).ravel()
+            for source,target in zip(sources,axes):
+                for line in source.lines:
+                    if not line.get_visible(): continue
+                    label=line.get_label()
+                    if label=='Arbeitspunkt' and not show_point: continue
+                    if line.get_transform()!=source.transData:
+                        if show_point and line.get_linestyle()==':' and label.startswith('_'):
+                            target.axvline(float(line.get_xdata()[0]),color=line.get_color(),ls=':',lw=1)
+                        continue
+                    target.plot(line.get_xdata(),line.get_ydata(),color=line.get_color(),linestyle=line.get_linestyle(),linewidth=line.get_linewidth(),marker=line.get_marker(),markersize=line.get_markersize(),markerfacecolor=line.get_markerfacecolor(),markeredgecolor=line.get_markeredgecolor(),label=label,zorder=line.get_zorder())
+                for annotation in source.texts:
+                    if annotation.get_text()=='lokales Maximum':
+                        target.annotate(annotation.get_text(),annotation.xy,xytext=(0,-16),textcoords='offset points',ha='center',fontsize=8)
+                target.set(xlabel=source.get_xlabel(),ylabel=source.get_ylabel(),title=source.get_title(),xlim=source.get_xlim(),ylim=source.get_ylim())
+                target.grid(alpha=.25)
+                target.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
+                target.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
+            if legend:
+                handles,labels=axes[-1].get_legend_handles_labels()
+                if handles:
+                    # Place the legend outside the axes, reserve room via constrained layout.
+                    axes[-1].legend(handles,labels,loc='upper center',bbox_to_anchor=(.5,-.22),ncol=3,fontsize=8,frameon=False)
+            try:
+                out.savefig(filename,dpi=300,bbox_inches='tight',pad_inches=.15)
+            except (OSError,ValueError) as exc:
+                messagebox.showerror('Export fehlgeschlagen',str(exc),parent=root); return
+            status.set_text('PNG gespeichert: '+Path(filename).name)
+            fig.canvas.draw_idle()
+        finally: root.destroy()
+    image_export.on_clicked(export_diagrams)
     def manual_voltage(_):
         if not state['busy']: state['auto_mpp']=False; draw()
     def set_mpp(_):
