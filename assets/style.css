@@ -16,3 +16,19 @@
 @media(max-height:500px){.qr-instruction,.qr-target{display:none}.qr-image{width:min(100%,calc(96vh - 70px));max-height:calc(96vh - 70px)}}
 
 .preview{width:100%;height:auto;background:#f5f8fb;border-radius:8px;display:block}.topic{scroll-margin-top:1rem}nav.links{padding-bottom:.5rem}footer a{color:#086d8c}
+
+/* QR-Code-Steuerung für Unterricht und Beamer */
+.links{align-items:center;gap:.65rem 1rem}
+.links .qr-display-button{appearance:none;background:transparent;border:0;padding:0;color:#086d8c;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.links .qr-display-button:hover,.links a:hover{color:#054b68}
+.links .qr-display-button:focus-visible{outline:3px solid #d18a19;outline-offset:3px}
+.qr-dialog{border:0;border-radius:18px;padding:clamp(.85rem,2vw,1.5rem);width:min(94vw,780px);max-width:94vw;max-height:96vh;box-shadow:0 18px 60px #0006;text-align:center;background:#fff;color:#14253d}
+.qr-dialog::backdrop{background:rgba(7,18,31,.82)}
+.qr-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;text-align:left}
+.qr-dialog-head h2{margin:.2rem 0;font-size:clamp(1.05rem,2.4vw,1.5rem);border:0;padding:0}
+.qr-dialog-head button{flex-shrink:0;border:1px solid #9eafbc;border-radius:8px;background:#f5f8fa;color:#14253d;padding:.55rem .7rem;cursor:pointer;font:inherit;font-size:.88rem}
+.qr-dialog-head button:focus-visible{outline:3px solid #d18a19;outline-offset:2px}
+.qr-instruction{font-size:clamp(.85rem,1.7vw,1rem);margin:.4rem 0 .6rem;color:#354e62}
+.qr-image{display:block;width:min(100%,calc(96vh - 170px));height:auto;max-height:calc(96vh - 170px);margin:0 auto;object-fit:contain;aspect-ratio:1}
+.qr-target{font-size:.76rem;margin:.5rem 0 0;overflow-wrap:anywhere;color:#4c667b}
+@media(max-height:500px){.qr-instruction,.qr-target{display:none}.qr-image{width:min(100%,calc(96vh - 70px));max-height:calc(96vh - 70px)}}
