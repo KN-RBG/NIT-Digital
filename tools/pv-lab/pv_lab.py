@@ -48,10 +48,10 @@ def main():
     fig.suptitle('Photovoltaik – Verschaltung, Teilverschattung und Bypassdioden',fontsize=17,y=.975)
     axc=fig.add_axes([.055,.50,.40,.365]); axi=fig.add_axes([.55,.55,.42,.32]); axp=fig.add_axes([.55,.13,.42,.32]);
     fig.text(.055,.925,'1  Schaltung',fontsize=12,weight='bold')
-    fig.text(.055,.900,'Modul anklicken und unten die Bestrahlungsstärke einstellen.',fontsize=10)
+    fig.text(.055,.900,'Klick: Modul bearbeiten | Strg + Klick: Vergleichsgruppe wählen',fontsize=10)
     fig.text(.055,.465,'2  Einstellungen',fontsize=12,weight='bold')
     fig.text(.55,.925,'3  Kennlinien',fontsize=12,weight='bold')
-    state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1}
+    state={'g':np.ones((4,8,1)), 'selected':(0,3,0),'busy':False,'data':None,'nm':4,'ns':1,'group':set(),'auto_mpp':True}
     state['g'][0,3,:]=1
     def slider(y,label,lo,hi,val,step): return Slider(fig.add_axes([.20,y,.23,.025]),label,lo,hi,valinit=val,valstep=step)
     counters=[]; count_text={}
@@ -62,14 +62,19 @@ def main():
         plus=Button(fig.add_axes([.35,y,.032,.029],frameon=False),'+')
         counters.append((key,minus,plus))
     sg=slider(.325,'Licht (%)',0,100,100,5)
-    su=Slider(fig.add_axes([.65,.045,.28,.025]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
+    su=Slider(fig.add_axes([.65,.038,.23,.023]),'Spannung (V)',0,4*VOC,valinit=100,valstep=.5)
+    mpp_button=Button(fig.add_axes([.915,.033,.055,.033]),'MPP')
+    op_checks=CheckButtons(fig.add_axes([.55,.065,.42,.035]),['Arbeitspunkt anzeigen'],[True]); op_checks.ax.set_axis_off()
+    op_info=fig.text(.55,.105,'',fontsize=8)
+    group_info=fig.text(.055,.175,'',fontsize=8,color='#88468d')
+    group_clear=Button(fig.add_axes([.30,.105,.15,.035]),'Vergleich zurücksetzen')
     checks=CheckButtons(fig.add_axes([.055,.18,.39,.135]),['Bypassdioden','Vergleich mit / ohne Bypass','Stringkennlinien','Modulkennlinien (ausgewählter String)'],[True,False,True,True])
     checks.ax.set_axis_off()
     names=['Einzelmodul','Reihe','Parallel']; buttons=[]
     for j,name in enumerate(names): buttons.append(Button(fig.add_axes([.055+j*.08,.105,.076,.035],frameon=False),name))
     fig.text(.055,.153,'Versuchsvorlagen',fontsize=11,weight='bold')
     reset=Button(fig.add_axes([.055,.045,.13,.035],frameon=False),'Alle unverschattet'); export=Button(fig.add_axes([.20,.045,.12,.035],frameon=False),'CSV exportieren')
-    for btn in buttons+[reset,export]+[b for _,m,p in counters for b in (m,p)]:
+    for btn in buttons+[reset,export,mpp_button,group_clear]+[b for _,m,p in counters for b in (m,p)]:
         btn.color='#e2ebf3'; btn.hovercolor='#bfd6e8'; btn.ax.set_facecolor(btn.color); btn.label.set_fontsize(9)
         btn.ax.set_frame_on(True)
         for spine in btn.ax.spines.values(): spine.set_visible(False)
@@ -85,22 +90,28 @@ def main():
         valid=total>=-1e-8
         if not np.any(valid): valid[0]=True
         u=u[valid]; c=c[:,valid]; total=np.maximum(total[valid],0); p=u*total
-        j=int(np.argmax(p)); up=min(u[-1],su.val); ip=np.interp(up,u,total); pp=up*ip
+        j=int(np.argmax(p)); show_op=op_checks.get_status()[0]
+        if state['auto_mpp']:
+            state['busy']=True; su.set_val(float(u[j])); state['busy']=False
+        up=min(u[-1],su.val); ip=np.interp(up,u,total); pp=up*ip
+        op_info.set_text(f'Betrieb: {up:.1f} V · {ip:.2f} A · {pp:.1f} W'.replace('.',',')+('  (MPP automatisch)' if state['auto_mpp'] else '  (Spannung manuell)') if show_op else 'Arbeitspunkt ausgeblendet; Bypassstatus am MPP.')
+        chosen=sorted(b for a,b in state['group'] if a==s and b<nm)
+        group_info.set_text('Vergleichsgruppe: '+(', '.join('M'+str(b+1) for b in chosen) if chosen else 'Strg + Klick auf Module desselben Strings'))
         for key,txt in count_text.items(): txt.set_text(str(state[key]))
         axc.clear()
         axc.set_title('Lichtpfeile: PV-Modul | Grün: Bypass leitet | Orange: Auswahl',fontsize=9)
         axc.set_xlim(-.65,nm+.4); axc.set_ylim(-.72,ns-.20); axc.invert_yaxis(); axc.set_aspect('equal',adjustable='box'); axc.axis('off')
         wire='#34495e'
         for a in range(ns):
-            ia=np.interp(up,u,c[a])
+            ia=np.interp(up if show_op else u[j],u,c[a])
             axc.plot([-.35,.05],[a,a],color=wire,lw=1.3)
             axc.text(-.43,a,f'S{a+1}',ha='right',va='center',fontsize=8)
             for b in range(nm):
                 for d in range(k):
                     x=b+.05+d*.90/k; w=.90/k; mid=x+w/2; q=g[a,b,d]
                     selected=(a,b,d)==state['selected']; h=min(1.,w/.55)
-                    edge='#e68a00' if selected else '#243d54'
-                    axc.add_patch(Rectangle((x+.05*w,a-.19*h),.90*w,.38*h,facecolor=plt.cm.Blues(.12+.38*q),edgecolor=edge,lw=2 if selected else .7,zorder=1))
+                    in_group=(a,b) in state['group']; edge='#e68a00' if selected else '#88468d' if in_group else '#243d54'
+                    axc.add_patch(Rectangle((x+.05*w,a-.19*h),.90*w,.38*h,facecolor=plt.cm.Blues(.12+.38*q),edgecolor=edge,lw=2 if selected or in_group else .7,zorder=1))
                     # Schematic photovoltaic source: unequal plates with incoming light arrows.
                     axc.plot([x,mid-.08*w],[a,a],color=wire,lw=1.4,zorder=2)
                     axc.plot([mid+.08*w,x+w],[a,a],color=wire,lw=1.4,zorder=2)
@@ -109,6 +120,7 @@ def main():
                     for dx in [-.28,-.04]:
                         axc.annotate('',xy=(mid+(dx+.15)*w,a-.025*h),xytext=(mid+dx*w,a-.145*h),arrowprops=dict(arrowstyle='->',color='#8a6500',lw=.8),zorder=4)
                     axc.text(mid,a+.145*h,f'{q*100:.0f} %',ha='center',va='center',fontsize=6 if k==3 or nm>5 else 8,zorder=4)
+                    if in_group: axc.plot(mid,a-.23,'o',color='#88468d',ms=4)
                     if bp:
                         active=substring(np.array([ia]),q,k,False)[0]<-VD
                         col='#15966b' if active else wire
@@ -126,7 +138,7 @@ def main():
         axc.text(-.35,-.35,'−',ha='center',weight='bold'); axc.text(nm+.05,-.35,'+',ha='center',weight='bold')
         info.set_text(f'Auswahl: String {s+1}, Modul {m+1}  |  G = {state["g"][s,m,t]*1000:.0f} W/m²')
         for ax,y,label in [(axi,total,'$I$ in A'),(axp,p,'$P$ in W')]:
-            ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Gesamtkennlinie',zorder=2); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':'); ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
+            ax.clear(); ax.plot(u,y,color='#1269a0',lw=2.3,label='Gesamtkennlinie',zorder=2); ax.set(xlabel='$U$ in V',ylabel=label,xlim=(0,nm*VOC*1.035)); ax.grid(alpha=.25); ax.set_ylim(bottom=0); ax.axvline(up,color='.45',ls=':') if show_op else None; ax.xaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',','))); ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:f'{x:g}'.replace('.',',')))
         # Equal illumination / identical strings have coincident curves; combine their labels.
         def grouped(keys):
             groups={}
@@ -153,6 +165,14 @@ def main():
                 label='S'+str(s+1)+' · M'+', M'.join(str(i+1) for i in ids)+f' ({light*100:.0f} %)'
                 im=calculate(np.array([[[light]]]),1,bp,False,um)[0]
                 component_curve(um,im,label,plt.cm.Dark2(n%8),':')
+        if len(chosen)>1:
+            ug=np.linspace(0,len(chosen)*VOC*1.035,1600)
+            ig=calculate(g[s:s+1,chosen,:],1,bp,False,ug)[0]
+            component_curve(ug,ig,'Auswahl: '+ ' + '.join('M'+str(b+1) for b in chosen),'#88468d','-')
+        elif len(chosen)==1 and (not show_modules or nm==1):
+            ug=np.linspace(0,VOC*1.035,1200)
+            ig=calculate(g[s:s+1,chosen,:],1,bp,False,ug)[0]
+            component_curve(ug,ig,'Auswahl: M'+str(chosen[0]+1),'#88468d','-')
         if compare:
             cc=calculate(g,k,not bp,sd,u_full).sum(axis=0)
             component_curve(u_full,cc,'Ohne Bypass' if bp else 'Mit Bypass','#c16b25','-.')
@@ -161,10 +181,12 @@ def main():
             ax.relim(); ax.autoscale_view(scalex=False,scaley=True); ax.set_ylim(bottom=0)
         for h in peaks(p):
             if h!=j: axp.plot(u[h],p[h],'o',mfc='white',mec='#1269a0'); axp.annotate('lokales Maximum',(u[h],p[h]),xytext=(0,-16),textcoords='offset points',ha='center',fontsize=8)
-        axp.plot(u[j],p[j],'o',color='#25936a',label='Globaler MPP'); axi.plot(up,ip,'ko',ms=5,label='Arbeitspunkt'); axp.plot(up,pp,'ko',ms=5,label='Arbeitspunkt')
+        axp.plot(u[j],p[j],'o',color='#25936a',label='Globaler MPP')
+        if show_op:
+            axi.plot(up,ip,'ko',ms=5,label='Arbeitspunkt'); axp.plot(up,pp,'ko',ms=5,label='Arbeitspunkt')
         axi.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1); axp.legend(loc='best',fontsize=7,ncol=2 if nm>4 else 1)
         fmt=lambda x:f'{x:.1f}'.replace('.',',')
-        axi.set_title(f'Strom-Spannungs-Kennlinie (I-U) | {fmt(up)} V, {fmt(ip)} A',fontsize=10)
+        axi.set_title('Strom-Spannungs-Kennlinie (I-U)',fontsize=10)
         axp.set_title(f'Leistungskennlinie (P-U) | MPP: {fmt(p[j])} W bei {fmt(u[j])} V',fontsize=10)
         su.valtext.set_text(f'{fmt(up)} V')
         state['data']=(u,total,p,c); fig.canvas.draw_idle()
@@ -174,15 +196,22 @@ def main():
     def click(e):
         if e.inaxes!=axc or e.xdata is None: return
         ns,nm,k=config(); x,y=e.xdata,e.ydata; a=int(round(y)); b=int(np.floor(x)); d=int(np.floor((x-b-.05)/.90*k));
-        if 0<=a<ns and 0<=b<nm and 0<=d<k and abs(y-a)<.24: state['selected']=(a,b,d); sync(); draw()
+        if 0<=a<ns and 0<=b<nm and 0<=d<k and abs(y-a)<.24:
+            old_s=state['selected'][0]
+            if a!=old_s: state['group'].clear()
+            state['selected']=(a,b,d)
+            if e.key and ('ctrl' in e.key or 'control' in e.key):
+                if (a,b) in state['group']: state['group'].remove((a,b))
+                else: state['group'].add((a,b))
+            sync(); draw()
     def changed(_):
         if not state["busy"]: sync(); draw()
     def resize_voltage():
         state['busy']=True; su.valmax=state['nm']*VOC; su.ax.set_xlim(0,su.valmax); su.set_val(min(su.val,su.valmax)); state['busy']=False
     def count(key,delta):
-        state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); resize_voltage(); sync(); draw()
+        state[key]=max(1,min(8 if key=='nm' else 4,state[key]+delta)); state['group']={(a,b) for a,b in state['group'] if a<state['ns'] and b<state['nm']}; resize_voltage(); sync(); draw()
     def preset(idx):
-        state['busy']=True; state['g'][:]=1; nm,ns=[(1,1),(4,1),(1,3)][idx]; state['nm']=nm; state['ns']=ns; state['selected']=(0,nm-1,0)
+        state['busy']=True; state['g'][:]=1; state['group'].clear(); state['auto_mpp']=True; nm,ns=[(1,1),(4,1),(1,3)][idx]; state['nm']=nm; state['ns']=ns; state['selected']=(0,nm-1,0)
         state['busy']=False; resize_voltage(); sync(); draw()
     def clear(_): state['g'][:]=1; sync(); draw()
     def save(_):
@@ -192,7 +221,14 @@ def main():
         status.set_text(f'Gespeichert: {path}'); fig.canvas.draw_idle()
     for key,minus,plus in counters:
         minus.on_clicked(lambda _,key=key:count(key,-1)); plus.on_clicked(lambda _,key=key:count(key,1))
-    sg.on_changed(shade); su.on_changed(draw); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
+    def manual_voltage(_):
+        if not state['busy']: state['auto_mpp']=False; draw()
+    def set_mpp(_):
+        state['auto_mpp']=True; draw()
+    def clear_group(_):
+        state['group'].clear(); draw()
+    mpp_button.on_clicked(set_mpp); group_clear.on_clicked(clear_group); op_checks.on_clicked(draw)
+    sg.on_changed(shade); su.on_changed(manual_voltage); checks.on_clicked(draw); fig.canvas.mpl_connect('button_press_event',click)
     for j,b in enumerate(buttons): b.on_clicked(lambda _,j=j:preset(j))
     reset.on_clicked(clear); export.on_clicked(save); draw(); plt.show()
 if __name__=='__main__': main()
